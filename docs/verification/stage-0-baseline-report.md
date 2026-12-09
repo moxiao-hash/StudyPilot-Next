@@ -5,7 +5,7 @@
 - **基线提交**：`1afffef`（完整继承 `StudyPilot main@cf7beb6`）
 - **本机运行环境**：
   - Java：`OpenJDK 17.0.19`（`/usr/libexec/java_home -v 17`）
-  - Python：`3.12.13`（独立 `.venv`：`ai-service/.venv`、`agent-service/.venv`）
+  - Python：Anaconda `studypilot-next`（`Python 3.12.16`，`conda-forge`，`/opt/anaconda3/envs/studypilot-next`），`ai-service/.venv` 与 `agent-service/.venv` 均软链至此统一环境
   - Node / npm：`web/node_modules`（`npm ci` 全量干净安装）
 
 ---
