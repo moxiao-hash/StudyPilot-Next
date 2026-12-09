@@ -35,5 +35,6 @@ http-client.private.env.json
 
 # Local StudyPilot process state and logs
 .studypilot-runtime/
+.worktrees/
 agent-service/.agent-state/
 agent-service/.runtime/
