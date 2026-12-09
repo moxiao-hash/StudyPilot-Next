@@ -61,3 +61,19 @@ FLUSH PRIVILEGES;
 3. **确认下一步**：告知是否认可 Stage 0 完成，并选择：
    - **选项 A（推荐）**：直接启动 **Stage 1（MVP-1A：通用学习空间与多路线骨架泛化）**，同时顺手派一个小任务修绿上述 5 条旧仓漂移测试；
    - **选项 B**：先修绿上述 5 条旧仓漂移测试，再启动 Stage 1。
+
+---
+
+## 5. Stage 0B 全绿修复复验结果
+
+- **执行端**：ZCode（`provider: zcode`，`model: default`，T3 线程 `mcp:e231d0a9-696a-4ead-b034-8f11cfe12410`）
+- **交付提交**：`3d203e0`（`fix(stage-0): clear ai-service ruff warnings for baseline green`）
+- **独立复验日期**：2026-12-09（Antigravity 独立复跑四端全量验证）
+
+| 模块 | 复验命令 | 退出码 | 实测结果 |
+| :--- | :--- | :---: | :--- |
+| **`backend`** | `JAVA_HOME=$(/usr/libexec/java_home -v 17) ./mvnw test` | `0` | **502 通过 / 0 失败 / 0 错误 / 0 跳过**（56.305s） |
+| **`ai-service` (lint)** | `.venv/bin/python -m ruff check app tests` | `0` | **All checks passed!**（0 错误） |
+| **`ai-service` (pytest)** | `.venv/bin/python -m pytest -q` | `0` | **231 通过 / 0 失败**（3.06s） |
+| **`agent-service`** | `.venv/bin/python -m pytest -q` | `0` | **527 通过 / 0 失败 / 1 跳过**（2m59s） |
+| **`web` (typecheck + build + test)** | `npm run typecheck && npm run build && npm test -- --run` | `0` | **typecheck 0 错误 / build 通过 / 57 文件 509 通过** |
