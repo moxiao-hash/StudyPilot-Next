@@ -135,7 +135,9 @@ async def test_concurrent_material_blocking_phases_leave_event_loop_responsive()
 
     class Backend:
         async def claim_material_job(self, worker_id, lease_seconds):
-            return ProcessingJob(worker_id, worker_id, "owner", "Notes", "TEXT", "REFERENCE", "LOCAL_ONLY")
+            return ProcessingJob(
+                worker_id, worker_id, "owner", "Notes", "TEXT", "REFERENCE", "LOCAL_ONLY"
+            )
 
         async def download_material_content(self, material_id):
             return b"Material text"
@@ -153,7 +155,10 @@ async def test_concurrent_material_blocking_phases_leave_event_loop_responsive()
     )
     beat = asyncio.create_task(heartbeat())
     try:
-        assert await asyncio.gather(service.process_once("slot-0"), service.process_once("slot-1")) == [True, True]
+        result = await asyncio.gather(
+            service.process_once("slot-0"), service.process_once("slot-1")
+        )
+        assert result == [True, True]
         await asyncio.wait_for(beat, 1)
         assert completed == {"slot-0", "slot-1"}
         assert not failures

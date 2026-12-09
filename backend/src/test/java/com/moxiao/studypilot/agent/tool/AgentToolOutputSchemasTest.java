@@ -13,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Task 30 复审：输出 Schema 必须是可拒绝真实坏数据的严格契约。
  *
- * <p>覆盖空对象、缺失必填键、嵌套字段/类型错误、任意数组元素，以及全量 64 个登记
+ * <p>覆盖空对象、缺失必填键、嵌套字段/类型错误、任意数组元素，以及全量 50 个登记
  * Schema 的闭合性/必填/数组元素类型。</p>
  */
 class AgentToolOutputSchemasTest {
@@ -110,7 +110,7 @@ class AgentToolOutputSchemasTest {
 
     @Test
     void everyRegisteredSchemaIsStrictlyClosedWithRequiredKeysAndTypedItems() {
-        assertTrue(AgentToolOutputSchemas.registeredTools().size() == 65,
+        assertTrue(AgentToolOutputSchemas.registeredTools().size() == 50,
                 "登记输出契约的工具数必须与冻结目录一致");
         for (String tool : AgentToolOutputSchemas.registeredTools()) {
             assertStrictObject(tool, AgentToolOutputSchemas.schemaFor(tool, mapper), true);

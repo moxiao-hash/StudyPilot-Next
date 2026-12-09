@@ -2,8 +2,8 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
 import httpx
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from app.core.security import require_internal_token

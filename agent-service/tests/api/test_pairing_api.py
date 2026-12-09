@@ -264,7 +264,7 @@ def test_python_server_pairs_with_node_webcrypto_cli(tmp_path):
     import time
     import uvicorn
 
-    default_cli = Path(__file__).resolve().parents[3] / "web" / "tests" / "floating-agent" / "fixtures" / "dist" / "pairingProbeCli.mjs"
+    default_cli = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "pairingProbeCli.mjs"
     cli_path = Path(os.environ.get("STUDYPILOT_PAIRING_PROBE_CLI", str(default_cli)))
     assert cli_path.exists(), f"missing probe CLI at {cli_path}"
 

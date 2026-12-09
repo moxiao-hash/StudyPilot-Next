@@ -212,8 +212,8 @@ class DeepSeekQuizGenerator:
                 "difficultyCalibration": (
                     "当节点 difficulty 为 EASY（尤其是零基础入门起步节点）时，严格贴合初学者"
                     "视频课程进度出题：以基础概念辨析、常见入门编译/运行错误排查、关键字与注释"
-                    "规范和简单代码改错/补全为主，不要过度考察复杂终端参数组合（如 javac -d / java -cp"
-                    "多目录参数）或超出入门阶段的底层排障。"
+                    "规范和简单代码改错/补全为主，不要过度考察复杂终端参数组合"
+                    "（如 javac -d / java -cp 多目录参数）或超出入门阶段的底层排障。"
                 ),
             },
             "outputSchema": RoadmapGeneratedQuiz.model_json_schema(),

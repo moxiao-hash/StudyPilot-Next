@@ -1372,831 +1372,6 @@
   "timeoutMillis" : 15000,
   "handler" : "AssistantAutomationService.settings"
 }, {
-  "name" : "developer.code.search",
-  "version" : 1,
-  "category" : "DEVELOPER",
-  "effect" : "READ",
-  "riskLevel" : "NONE",
-  "requiredScope" : null,
-  "idempotencyRequired" : false,
-  "inputSchema" : {
-    "additionalProperties" : false,
-    "properties" : {
-      "q" : {
-        "type" : "string"
-      },
-      "workspaceId" : {
-        "type" : "string"
-      }
-    },
-    "required" : [ "q", "workspaceId" ],
-    "type" : "object"
-  },
-  "outputSchema" : {
-    "additionalProperties" : false,
-    "properties" : {
-      "matches" : {
-        "items" : {
-          "additionalProperties" : false,
-          "properties" : {
-            "lineContent" : {
-              "type" : "string"
-            },
-            "lineNumber" : {
-              "type" : "integer"
-            },
-            "relativePath" : {
-              "type" : "string"
-            }
-          },
-          "required" : [ "lineContent", "lineNumber", "relativePath" ],
-          "type" : "object"
-        },
-        "type" : "array"
-      },
-      "query" : {
-        "type" : "string"
-      },
-      "workspaceId" : {
-        "type" : "string"
-      }
-    },
-    "required" : [ "matches", "query", "workspaceId" ],
-    "type" : "object"
-  },
-  "timeoutMillis" : 15000,
-  "handler" : "WorkspaceDeveloperService.searchCode"
-}, {
-  "name" : "developer.file.read",
-  "version" : 1,
-  "category" : "DEVELOPER",
-  "effect" : "READ",
-  "riskLevel" : "NONE",
-  "requiredScope" : null,
-  "idempotencyRequired" : false,
-  "inputSchema" : {
-    "additionalProperties" : false,
-    "properties" : {
-      "path" : {
-        "type" : "string"
-      },
-      "workspaceId" : {
-        "type" : "string"
-      }
-    },
-    "required" : [ "path", "workspaceId" ],
-    "type" : "object"
-  },
-  "outputSchema" : {
-    "additionalProperties" : false,
-    "properties" : {
-      "content" : {
-        "type" : "string"
-      },
-      "relativePath" : {
-        "type" : "string"
-      },
-      "sizeBytes" : {
-        "type" : "integer"
-      },
-      "truncated" : {
-        "type" : "boolean"
-      },
-      "workspaceId" : {
-        "type" : "string"
-      }
-    },
-    "required" : [ "content", "relativePath", "sizeBytes", "truncated", "workspaceId" ],
-    "type" : "object"
-  },
-  "timeoutMillis" : 15000,
-  "handler" : "WorkspaceDeveloperService.readFile"
-}, {
-  "name" : "developer.file_tree.get",
-  "version" : 1,
-  "category" : "DEVELOPER",
-  "effect" : "READ",
-  "riskLevel" : "NONE",
-  "requiredScope" : null,
-  "idempotencyRequired" : false,
-  "inputSchema" : {
-    "additionalProperties" : false,
-    "properties" : {
-      "workspaceId" : {
-        "type" : "string"
-      }
-    },
-    "required" : [ "workspaceId" ],
-    "type" : "object"
-  },
-  "outputSchema" : {
-    "additionalProperties" : false,
-    "properties" : {
-      "entries" : {
-        "items" : {
-          "additionalProperties" : false,
-          "properties" : {
-            "directory" : {
-              "type" : "boolean"
-            },
-            "name" : {
-              "type" : "string"
-            },
-            "relativePath" : {
-              "type" : "string"
-            },
-            "sizeBytes" : {
-              "type" : "integer"
-            }
-          },
-          "required" : [ "directory", "name", "relativePath", "sizeBytes" ],
-          "type" : "object"
-        },
-        "type" : "array"
-      },
-      "rootPath" : {
-        "type" : "string"
-      },
-      "workspaceId" : {
-        "type" : "string"
-      }
-    },
-    "required" : [ "entries", "rootPath", "workspaceId" ],
-    "type" : "object"
-  },
-  "timeoutMillis" : 15000,
-  "handler" : "WorkspaceDeveloperService.getFileTree"
-}, {
-  "name" : "developer.git.commit",
-  "version" : 1,
-  "category" : "DEVELOPER",
-  "effect" : "WRITE",
-  "riskLevel" : "HIGH",
-  "requiredScope" : "DEVELOPER_MANAGEMENT",
-  "idempotencyRequired" : true,
-  "inputSchema" : {
-    "additionalProperties" : false,
-    "properties" : {
-      "changeFingerprint" : {
-        "type" : "string"
-      },
-      "expectedHead" : {
-        "type" : "string"
-      },
-      "message" : {
-        "type" : "string"
-      },
-      "paths" : {
-        "type" : "array"
-      },
-      "workspaceId" : {
-        "type" : "string"
-      }
-    },
-    "required" : [ "changeFingerprint", "expectedHead", "message", "paths", "workspaceId" ],
-    "type" : "object"
-  },
-  "outputSchema" : {
-    "additionalProperties" : false,
-    "properties" : {
-      "commitId" : {
-        "type" : "string"
-      },
-      "committedAt" : {
-        "type" : "string"
-      },
-      "message" : {
-        "type" : "string"
-      },
-      "paths" : {
-        "items" : {
-          "type" : "string"
-        },
-        "type" : "array"
-      },
-      "workspaceId" : {
-        "type" : "string"
-      }
-    },
-    "required" : [ "commitId", "committedAt", "message", "paths", "workspaceId" ],
-    "type" : "object"
-  },
-  "timeoutMillis" : 120000,
-  "handler" : "WorkspaceDeveloperService.commitConfirmed"
-}, {
-  "name" : "developer.git.commit.preview",
-  "version" : 1,
-  "category" : "DEVELOPER",
-  "effect" : "READ",
-  "riskLevel" : "NONE",
-  "requiredScope" : null,
-  "idempotencyRequired" : false,
-  "inputSchema" : {
-    "additionalProperties" : false,
-    "properties" : {
-      "message" : {
-        "type" : "string"
-      },
-      "paths" : {
-        "type" : "array"
-      },
-      "workspaceId" : {
-        "type" : "string"
-      }
-    },
-    "required" : [ "message", "paths", "workspaceId" ],
-    "type" : "object"
-  },
-  "outputSchema" : {
-    "additionalProperties" : false,
-    "properties" : {
-      "branch" : {
-        "type" : "string"
-      },
-      "changeFingerprint" : {
-        "type" : "string"
-      },
-      "expectedHead" : {
-        "type" : "string"
-      },
-      "message" : {
-        "type" : "string"
-      },
-      "paths" : {
-        "items" : {
-          "type" : "string"
-        },
-        "type" : "array"
-      },
-      "workspaceId" : {
-        "type" : "string"
-      }
-    },
-    "required" : [ "branch", "changeFingerprint", "expectedHead", "message", "paths", "workspaceId" ],
-    "type" : "object"
-  },
-  "timeoutMillis" : 15000,
-  "handler" : "WorkspaceDeveloperService.previewGitCommit"
-}, {
-  "name" : "developer.git.diff",
-  "version" : 1,
-  "category" : "DEVELOPER",
-  "effect" : "READ",
-  "riskLevel" : "NONE",
-  "requiredScope" : null,
-  "idempotencyRequired" : false,
-  "inputSchema" : {
-    "additionalProperties" : false,
-    "properties" : {
-      "workspaceId" : {
-        "type" : "string"
-      }
-    },
-    "required" : [ "workspaceId" ],
-    "type" : "object"
-  },
-  "outputSchema" : {
-    "additionalProperties" : false,
-    "properties" : {
-      "content" : {
-        "type" : "string"
-      },
-      "truncated" : {
-        "type" : "boolean"
-      },
-      "workspaceId" : {
-        "type" : "string"
-      }
-    },
-    "required" : [ "content", "truncated", "workspaceId" ],
-    "type" : "object"
-  },
-  "timeoutMillis" : 15000,
-  "handler" : "WorkspaceDeveloperService.getGitDiff"
-}, {
-  "name" : "developer.git.log",
-  "version" : 1,
-  "category" : "DEVELOPER",
-  "effect" : "READ",
-  "riskLevel" : "NONE",
-  "requiredScope" : null,
-  "idempotencyRequired" : false,
-  "inputSchema" : {
-    "additionalProperties" : false,
-    "properties" : {
-      "limit" : {
-        "type" : "integer"
-      },
-      "workspaceId" : {
-        "type" : "string"
-      }
-    },
-    "required" : [ "workspaceId" ],
-    "type" : "object"
-  },
-  "outputSchema" : {
-    "additionalProperties" : false,
-    "properties" : {
-      "content" : {
-        "type" : "string"
-      },
-      "truncated" : {
-        "type" : "boolean"
-      },
-      "workspaceId" : {
-        "type" : "string"
-      }
-    },
-    "required" : [ "content", "truncated", "workspaceId" ],
-    "type" : "object"
-  },
-  "timeoutMillis" : 15000,
-  "handler" : "WorkspaceDeveloperService.getGitLog"
-}, {
-  "name" : "developer.git.push",
-  "version" : 1,
-  "category" : "DEVELOPER",
-  "effect" : "WRITE",
-  "riskLevel" : "HIGH",
-  "requiredScope" : "DEVELOPER_MANAGEMENT",
-  "idempotencyRequired" : true,
-  "inputSchema" : {
-    "additionalProperties" : false,
-    "properties" : {
-      "branch" : {
-        "type" : "string"
-      },
-      "expectedHead" : {
-        "type" : "string"
-      },
-      "expectedRemoteRef" : {
-        "type" : "string"
-      },
-      "expectedRemoteRefCommit" : {
-        "type" : "string"
-      },
-      "remoteName" : {
-        "type" : "string"
-      },
-      "remoteUrlDigest" : {
-        "type" : "string"
-      },
-      "timeoutSeconds" : {
-        "type" : "integer"
-      },
-      "workspaceId" : {
-        "type" : "string"
-      }
-    },
-    "required" : [ "branch", "expectedHead", "expectedRemoteRef", "expectedRemoteRefCommit", "remoteName", "remoteUrlDigest", "timeoutSeconds", "workspaceId" ],
-    "type" : "object"
-  },
-  "outputSchema" : {
-    "additionalProperties" : false,
-    "properties" : {
-      "branch" : {
-        "type" : "string"
-      },
-      "pushedAt" : {
-        "type" : "string"
-      },
-      "pushedCommit" : {
-        "type" : "string"
-      },
-      "remoteName" : {
-        "type" : "string"
-      },
-      "workspaceId" : {
-        "type" : "string"
-      }
-    },
-    "required" : [ "branch", "pushedAt", "pushedCommit", "remoteName", "workspaceId" ],
-    "type" : "object"
-  },
-  "timeoutMillis" : 120000,
-  "handler" : "WorkspaceDeveloperService.pushConfirmed"
-}, {
-  "name" : "developer.git.push.preview",
-  "version" : 1,
-  "category" : "DEVELOPER",
-  "effect" : "READ",
-  "riskLevel" : "NONE",
-  "requiredScope" : null,
-  "idempotencyRequired" : false,
-  "inputSchema" : {
-    "additionalProperties" : false,
-    "properties" : {
-      "workspaceId" : {
-        "type" : "string"
-      }
-    },
-    "required" : [ "workspaceId" ],
-    "type" : "object"
-  },
-  "outputSchema" : {
-    "additionalProperties" : false,
-    "properties" : {
-      "aheadCount" : {
-        "type" : "integer"
-      },
-      "branch" : {
-        "type" : "string"
-      },
-      "expectedHead" : {
-        "type" : "string"
-      },
-      "expectedRemoteRef" : {
-        "type" : "string"
-      },
-      "expectedRemoteRefCommit" : {
-        "type" : "string"
-      },
-      "remoteName" : {
-        "type" : "string"
-      },
-      "remoteUrlDigest" : {
-        "type" : "string"
-      },
-      "timeoutSeconds" : {
-        "type" : "integer"
-      },
-      "workspaceId" : {
-        "type" : "string"
-      }
-    },
-    "required" : [ "aheadCount", "branch", "expectedHead", "expectedRemoteRef", "expectedRemoteRefCommit", "remoteName", "remoteUrlDigest", "timeoutSeconds", "workspaceId" ],
-    "type" : "object"
-  },
-  "timeoutMillis" : 15000,
-  "handler" : "WorkspaceDeveloperService.previewGitPush"
-}, {
-  "name" : "developer.git.status",
-  "version" : 1,
-  "category" : "DEVELOPER",
-  "effect" : "READ",
-  "riskLevel" : "NONE",
-  "requiredScope" : null,
-  "idempotencyRequired" : false,
-  "inputSchema" : {
-    "additionalProperties" : false,
-    "properties" : {
-      "workspaceId" : {
-        "type" : "string"
-      }
-    },
-    "required" : [ "workspaceId" ],
-    "type" : "object"
-  },
-  "outputSchema" : {
-    "additionalProperties" : false,
-    "properties" : {
-      "branch" : {
-        "type" : [ "string", "null" ]
-      },
-      "clean" : {
-        "type" : "boolean"
-      },
-      "currentCommit" : {
-        "type" : [ "string", "null" ]
-      },
-      "gitRepository" : {
-        "type" : "boolean"
-      },
-      "modifiedFiles" : {
-        "items" : {
-          "type" : "string"
-        },
-        "type" : "array"
-      },
-      "untrackedFiles" : {
-        "items" : {
-          "type" : "string"
-        },
-        "type" : "array"
-      },
-      "workspaceId" : {
-        "type" : "string"
-      }
-    },
-    "required" : [ "clean", "gitRepository", "modifiedFiles", "untrackedFiles", "workspaceId" ],
-    "type" : "object"
-  },
-  "timeoutMillis" : 15000,
-  "handler" : "WorkspaceDeveloperService.getGitStatus"
-}, {
-  "name" : "developer.interface_fallback.execute",
-  "version" : 1,
-  "category" : "DEVELOPER",
-  "effect" : "WRITE",
-  "riskLevel" : "HIGH",
-  "requiredScope" : "DEVELOPER_MANAGEMENT",
-  "idempotencyRequired" : true,
-  "inputSchema" : {
-    "additionalProperties" : false,
-    "properties" : {
-      "actionKey" : {
-        "type" : "string"
-      },
-      "businessApiAvailable" : {
-        "type" : "boolean"
-      },
-      "channel" : {
-        "type" : "string"
-      },
-      "targetKey" : {
-        "type" : "string"
-      }
-    },
-    "required" : [ "actionKey", "businessApiAvailable", "channel", "targetKey" ],
-    "type" : "object"
-  },
-  "outputSchema" : {
-    "additionalProperties" : false,
-    "properties" : {
-      "actionKey" : {
-        "type" : "string"
-      },
-      "adapter" : {
-        "type" : [ "string", "null" ]
-      },
-      "channel" : {
-        "type" : "string"
-      },
-      "finishedAt" : {
-        "type" : [ "string", "null" ]
-      },
-      "localAdapterInvoked" : {
-        "type" : "boolean"
-      },
-      "message" : {
-        "type" : "string"
-      },
-      "receiptStatus" : {
-        "type" : [ "string", "null" ]
-      },
-      "startedAt" : {
-        "type" : [ "string", "null" ]
-      },
-      "targetDigest" : {
-        "type" : [ "string", "null" ]
-      },
-      "targetKey" : {
-        "type" : "string"
-      }
-    },
-    "required" : [ "actionKey", "channel", "localAdapterInvoked", "message", "targetKey" ],
-    "type" : "object"
-  },
-  "timeoutMillis" : 120000,
-  "handler" : "LocalInterfaceFallbackService.execute"
-}, {
-  "name" : "developer.interface_fallback.preview",
-  "version" : 1,
-  "category" : "DEVELOPER",
-  "effect" : "READ",
-  "riskLevel" : "NONE",
-  "requiredScope" : null,
-  "idempotencyRequired" : false,
-  "inputSchema" : {
-    "additionalProperties" : false,
-    "properties" : {
-      "actionKey" : {
-        "type" : "string"
-      },
-      "businessApiAvailable" : {
-        "type" : "boolean"
-      },
-      "channel" : {
-        "type" : "string"
-      },
-      "targetKey" : {
-        "type" : "string"
-      }
-    },
-    "required" : [ "actionKey", "businessApiAvailable", "channel", "targetKey" ],
-    "type" : "object"
-  },
-  "outputSchema" : {
-    "additionalProperties" : false,
-    "properties" : {
-      "actionKey" : {
-        "type" : "string"
-      },
-      "channel" : {
-        "type" : "string"
-      },
-      "fallbackRequired" : {
-        "type" : "boolean"
-      },
-      "reason" : {
-        "type" : "string"
-      },
-      "targetKey" : {
-        "type" : "string"
-      }
-    },
-    "required" : [ "actionKey", "channel", "fallbackRequired", "reason", "targetKey" ],
-    "type" : "object"
-  },
-  "timeoutMillis" : 15000,
-  "handler" : "InterfaceFallbackPolicy.preview"
-}, {
-  "name" : "developer.patch.apply",
-  "version" : 1,
-  "category" : "DEVELOPER",
-  "effect" : "WRITE",
-  "riskLevel" : "HIGH",
-  "requiredScope" : "DEVELOPER_MANAGEMENT",
-  "idempotencyRequired" : true,
-  "inputSchema" : {
-    "additionalProperties" : false,
-    "properties" : {
-      "expectedSha256" : {
-        "type" : "string"
-      },
-      "explanation" : {
-        "type" : "string"
-      },
-      "targetFile" : {
-        "type" : "string"
-      },
-      "unifiedDiff" : {
-        "type" : "string"
-      },
-      "workspaceId" : {
-        "type" : "string"
-      }
-    },
-    "required" : [ "expectedSha256", "targetFile", "unifiedDiff", "workspaceId" ],
-    "type" : "object"
-  },
-  "outputSchema" : {
-    "additionalProperties" : false,
-    "properties" : {
-      "affectedLines" : {
-        "items" : {
-          "type" : "string"
-        },
-        "type" : "array"
-      },
-      "conflict" : {
-        "type" : "boolean"
-      },
-      "conflictReason" : {
-        "type" : [ "string", "null" ]
-      },
-      "expectedSha256" : {
-        "type" : "string"
-      },
-      "resultSha256" : {
-        "type" : [ "string", "null" ]
-      },
-      "safeToApply" : {
-        "type" : "boolean"
-      },
-      "targetFile" : {
-        "type" : "string"
-      },
-      "unifiedDiff" : {
-        "type" : "string"
-      },
-      "workspaceId" : {
-        "type" : "string"
-      }
-    },
-    "required" : [ "affectedLines", "conflict", "expectedSha256", "safeToApply", "targetFile", "unifiedDiff", "workspaceId" ],
-    "type" : "object"
-  },
-  "timeoutMillis" : 120000,
-  "handler" : "WorkspaceDeveloperService.applyConfirmedPatch"
-}, {
-  "name" : "developer.patch.preview",
-  "version" : 1,
-  "category" : "DEVELOPER",
-  "effect" : "READ",
-  "riskLevel" : "NONE",
-  "requiredScope" : null,
-  "idempotencyRequired" : false,
-  "inputSchema" : {
-    "additionalProperties" : false,
-    "properties" : {
-      "diff" : {
-        "type" : "string"
-      },
-      "targetFile" : {
-        "type" : "string"
-      },
-      "workspaceId" : {
-        "type" : "string"
-      }
-    },
-    "required" : [ "diff", "targetFile", "workspaceId" ],
-    "type" : "object"
-  },
-  "outputSchema" : {
-    "additionalProperties" : false,
-    "properties" : {
-      "affectedLines" : {
-        "items" : {
-          "type" : "string"
-        },
-        "type" : "array"
-      },
-      "conflict" : {
-        "type" : "boolean"
-      },
-      "conflictReason" : {
-        "type" : [ "string", "null" ]
-      },
-      "expectedSha256" : {
-        "type" : "string"
-      },
-      "resultSha256" : {
-        "type" : [ "string", "null" ]
-      },
-      "safeToApply" : {
-        "type" : "boolean"
-      },
-      "targetFile" : {
-        "type" : "string"
-      },
-      "unifiedDiff" : {
-        "type" : "string"
-      },
-      "workspaceId" : {
-        "type" : "string"
-      }
-    },
-    "required" : [ "affectedLines", "conflict", "expectedSha256", "safeToApply", "targetFile", "unifiedDiff", "workspaceId" ],
-    "type" : "object"
-  },
-  "timeoutMillis" : 15000,
-  "handler" : "WorkspaceDeveloperService.previewPatch"
-}, {
-  "name" : "developer.tests.recommend",
-  "version" : 1,
-  "category" : "DEVELOPER",
-  "effect" : "READ",
-  "riskLevel" : "NONE",
-  "requiredScope" : null,
-  "idempotencyRequired" : false,
-  "inputSchema" : {
-    "additionalProperties" : false,
-    "properties" : {
-      "changedFiles" : {
-        "type" : "array"
-      },
-      "workspaceId" : {
-        "type" : "string"
-      }
-    },
-    "required" : [ "changedFiles", "workspaceId" ],
-    "type" : "object"
-  },
-  "outputSchema" : {
-    "additionalProperties" : false,
-    "properties" : {
-      "executions" : {
-        "items" : {
-          "additionalProperties" : false,
-          "properties" : {
-            "templateType" : {
-              "type" : "string"
-            },
-            "workingDirectory" : {
-              "type" : "string"
-            }
-          },
-          "required" : [ "templateType", "workingDirectory" ],
-          "type" : "object"
-        },
-        "type" : "array"
-      },
-      "reasons" : {
-        "items" : {
-          "type" : "string"
-        },
-        "type" : "array"
-      },
-      "requiresDependencyPreparation" : {
-        "type" : "boolean"
-      },
-      "templates" : {
-        "items" : {
-          "type" : "string"
-        },
-        "type" : "array"
-      },
-      "workspaceId" : {
-        "type" : "string"
-      }
-    },
-    "required" : [ "executions", "reasons", "requiresDependencyPreparation", "templates", "workspaceId" ],
-    "type" : "object"
-  },
-  "timeoutMillis" : 15000,
-  "handler" : "WorkspaceDeveloperService.recommendTests"
-}, {
   "name" : "governance.audit.list",
   "version" : 1,
   "category" : "GOVERNANCE",
@@ -3905,9 +3080,31 @@
           },
           "version" : {
             "type" : "integer"
+          },
+          "videoResources" : {
+            "items" : {
+              "additionalProperties" : false,
+              "properties" : {
+                "bvid" : {
+                  "type" : "string"
+                },
+                "durationSeconds" : {
+                  "type" : [ "integer", "null" ]
+                },
+                "page" : {
+                  "type" : "integer"
+                },
+                "title" : {
+                  "type" : "string"
+                }
+              },
+              "required" : [ "bvid", "page", "title" ],
+              "type" : "object"
+            },
+            "type" : "array"
           }
         },
-        "required" : [ "artifactStatus", "availabilityStatus", "checkInStatus", "code", "commonMistakes", "completionStatus", "diagnosticMastered", "difficulty", "displayStatus", "estimatedMinutes", "highFrequency", "id", "learningStatus", "objectives", "order", "practiceMinutes", "prerequisiteCodes", "quizStatus", "required", "searchKeywords", "title", "version" ],
+        "required" : [ "artifactStatus", "availabilityStatus", "checkInStatus", "code", "commonMistakes", "completionStatus", "diagnosticMastered", "difficulty", "displayStatus", "estimatedMinutes", "highFrequency", "id", "learningStatus", "objectives", "order", "practiceMinutes", "prerequisiteCodes", "quizStatus", "required", "searchKeywords", "title", "version", "videoResources" ],
         "type" : [ "object", "null" ]
       },
       "nodes" : {
@@ -3994,9 +3191,31 @@
             },
             "version" : {
               "type" : "integer"
+            },
+            "videoResources" : {
+              "items" : {
+                "additionalProperties" : false,
+                "properties" : {
+                  "bvid" : {
+                    "type" : "string"
+                  },
+                  "durationSeconds" : {
+                    "type" : [ "integer", "null" ]
+                  },
+                  "page" : {
+                    "type" : "integer"
+                  },
+                  "title" : {
+                    "type" : "string"
+                  }
+                },
+                "required" : [ "bvid", "page", "title" ],
+                "type" : "object"
+              },
+              "type" : "array"
             }
           },
-          "required" : [ "artifactStatus", "availabilityStatus", "checkInStatus", "code", "commonMistakes", "completionStatus", "diagnosticMastered", "difficulty", "displayStatus", "estimatedMinutes", "highFrequency", "id", "learningStatus", "objectives", "order", "practiceMinutes", "prerequisiteCodes", "quizStatus", "required", "searchKeywords", "title", "version" ],
+          "required" : [ "artifactStatus", "availabilityStatus", "checkInStatus", "code", "commonMistakes", "completionStatus", "diagnosticMastered", "difficulty", "displayStatus", "estimatedMinutes", "highFrequency", "id", "learningStatus", "objectives", "order", "practiceMinutes", "prerequisiteCodes", "quizStatus", "required", "searchKeywords", "title", "version", "videoResources" ],
           "type" : "object"
         },
         "type" : "array"
@@ -4120,13 +3339,35 @@
       },
       "version" : {
         "type" : "integer"
+      },
+      "videoResources" : {
+        "items" : {
+          "additionalProperties" : false,
+          "properties" : {
+            "bvid" : {
+              "type" : "string"
+            },
+            "durationSeconds" : {
+              "type" : [ "integer", "null" ]
+            },
+            "page" : {
+              "type" : "integer"
+            },
+            "title" : {
+              "type" : "string"
+            }
+          },
+          "required" : [ "bvid", "page", "title" ],
+          "type" : "object"
+        },
+        "type" : "array"
       }
     },
-    "required" : [ "artifactStatus", "availabilityStatus", "checkInStatus", "code", "commonMistakes", "completionStatus", "diagnosticMastered", "difficulty", "displayStatus", "estimatedMinutes", "highFrequency", "id", "learningStatus", "objectives", "order", "practiceMinutes", "prerequisiteCodes", "quizStatus", "required", "searchKeywords", "title", "version" ],
+    "required" : [ "artifactStatus", "availabilityStatus", "checkInStatus", "code", "commonMistakes", "completionStatus", "diagnosticMastered", "difficulty", "displayStatus", "estimatedMinutes", "highFrequency", "id", "learningStatus", "objectives", "order", "practiceMinutes", "prerequisiteCodes", "quizStatus", "required", "searchKeywords", "title", "version", "videoResources" ],
     "type" : "object"
   },
   "timeoutMillis" : 15000,
-  "handler" : "RoadmapQueryService.currentNode"
+  "handler" : "RoadmapQueryService.currentNodeMetadata"
 }, {
   "name" : "roadmap.stage.get",
   "version" : 1,
@@ -4287,9 +3528,31 @@
             },
             "version" : {
               "type" : "integer"
+            },
+            "videoResources" : {
+              "items" : {
+                "additionalProperties" : false,
+                "properties" : {
+                  "bvid" : {
+                    "type" : "string"
+                  },
+                  "durationSeconds" : {
+                    "type" : [ "integer", "null" ]
+                  },
+                  "page" : {
+                    "type" : "integer"
+                  },
+                  "title" : {
+                    "type" : "string"
+                  }
+                },
+                "required" : [ "bvid", "page", "title" ],
+                "type" : "object"
+              },
+              "type" : "array"
             }
           },
-          "required" : [ "artifactStatus", "availabilityStatus", "checkInStatus", "code", "commonMistakes", "completionStatus", "diagnosticMastered", "difficulty", "displayStatus", "estimatedMinutes", "highFrequency", "id", "learningStatus", "objectives", "order", "practiceMinutes", "prerequisiteCodes", "quizStatus", "required", "searchKeywords", "title", "version" ],
+          "required" : [ "artifactStatus", "availabilityStatus", "checkInStatus", "code", "commonMistakes", "completionStatus", "diagnosticMastered", "difficulty", "displayStatus", "estimatedMinutes", "highFrequency", "id", "learningStatus", "objectives", "order", "practiceMinutes", "prerequisiteCodes", "quizStatus", "required", "searchKeywords", "title", "version", "videoResources" ],
           "type" : "object"
         },
         "type" : "array"
@@ -4862,10 +4125,16 @@
       "deepseekMaskedSuffix" : {
         "type" : [ "string", "null" ]
       },
+      "modelConfigured" : {
+        "type" : "boolean"
+      },
       "modelName" : {
         "type" : "string"
       },
       "modelProvider" : {
+        "type" : "string"
+      },
+      "modelSource" : {
         "type" : "string"
       },
       "tavily" : {
@@ -4897,11 +4166,11 @@
         "type" : [ "string", "null" ]
       }
     },
-    "required" : [ "deepseek", "deepseekConfigured", "modelName", "modelProvider", "tavily", "tavilyConfigured" ],
+    "required" : [ "deepseek", "deepseekConfigured", "modelConfigured", "modelName", "modelProvider", "modelSource", "tavily", "tavilyConfigured" ],
     "type" : "object"
   },
   "timeoutMillis" : 15000,
-  "handler" : "AiCredentialService.settings"
+  "handler" : "AiCredentialService.settingsWithoutMasks"
 }, {
   "name" : "settings.learning.get",
   "version" : 1,

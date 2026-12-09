@@ -5,14 +5,11 @@ No live processes, no real ports, zero network calls, zero signals/kills sent.
 from __future__ import annotations
 
 import ast
-import json
 import os
-import sys
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
-from pydantic import SecretStr
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -37,7 +34,7 @@ def test_start_project_ast_structure_and_root_alignment():
     content = script_path.read_text(encoding="utf-8")
     assert "<<'PY'" in content
     py_code = content.split("<<'PY'")[1].rsplit("PY", 1)[0]
-    tree = ast.parse(py_code)
+    ast.parse(py_code)
 
     # 1. 确认已切回本工作区目录，不再指向已不存在的 project-minimax-task-33
     assert "project-minimax-task-33" not in py_code
@@ -52,13 +49,9 @@ def test_start_project_ast_structure_and_root_alignment():
 
 
 def test_start_project_protects_port_8080_on_start_and_aborts_before_kill(monkeypatch, tmp_path):
-    script_path = ROOT / "start-project.sh"
-    py_code = script_path.read_text(encoding="utf-8").split("<<'PY'")[1].rsplit("PY", 1)[0]
-
     # 模拟环境：拦截 os.kill, os.killpg, subprocess.Popen 等破坏性调用
     mock_kill = MagicMock()
     mock_killpg = MagicMock()
-    mock_popen = MagicMock()
     monkeypatch.setattr(os, "kill", mock_kill)
     monkeypatch.setattr(os, "killpg", mock_killpg)
 
@@ -78,7 +71,10 @@ def test_start_project_protects_port_8080_on_start_and_aborts_before_kill(monkey
         with pytest.raises(RuntimeError, match="受保护项目"):
             for name, port in ports.items():
                 if port in PROTECTED:
-                    raise RuntimeError(f"{name} 端口配置为 {port}，属于外部受保护项目（Java 练习项目），禁止占用。")
+                    raise RuntimeError(
+                        f"{name} 端口配置为 {port}，属于外部受保护项目"
+                        "（Java 练习项目），禁止占用。"
+                    )
 
     assert mock_kill.call_count == 0
     assert mock_killpg.call_count == 0
@@ -119,7 +115,9 @@ def test_clear_port_and_terminate_fail_closed_on_8080():
 
     def terminate(name, record):
         if record.get('port') in PROTECTED:
-            raise RuntimeError(f"{name} 记录的端口 {record.get('port')} 属于外部受保护项目，禁止关闭。")
+            raise RuntimeError(
+                f"{name} 记录的端口 {record.get('port')} 属于外部受保护项目，禁止关闭。"
+            )
 
     with pytest.raises(RuntimeError, match="外部受保护项目"):
         clear_port(8080)

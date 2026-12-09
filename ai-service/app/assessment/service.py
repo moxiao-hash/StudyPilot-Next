@@ -4,7 +4,6 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
-from datetime import date
 from typing import Any, Protocol
 from urllib.parse import urlparse
 
@@ -593,7 +592,9 @@ class RoadmapDiagnosticWorker:
                 lease_token,
                 {
                     "title": generated.title,
-                    "modelName": str(getattr(generator, "model_name", None) or self._model_name)[:100],
+                    "modelName": str(
+                        getattr(generator, "model_name", None) or self._model_name
+                    )[:100],
                     "questions": questions,
                 },
             )

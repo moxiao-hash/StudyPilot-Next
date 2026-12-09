@@ -40,7 +40,11 @@ from app.material.processing import MaterialProcessingService
 from app.observability.safe_logging import install_secret_redaction
 from app.observability.usage import ModelPurpose, drain_pending_usage_reports
 from app.persistence.lifecycle import open_agent_persistence
-from app.providers.credentials import CredentialProvider, CredentialResolver, resolve_owner_model_config
+from app.providers.credentials import (
+    CredentialProvider,
+    CredentialResolver,
+    resolve_owner_model_config,
+)
 from app.providers.model_factory import ModelConfigurationError, create_chat_model
 from app.retrieval.factory import get_hybrid_index
 from app.scheduler.concurrent_runner import BoundedConcurrentJobRunner
@@ -132,8 +136,13 @@ async def run_nightly_adjustment_job() -> None:
         async def process(worker_id: str) -> bool:
             return await worker.run_once(datetime.now(UTC), worker_id)
 
-        await drain_worker("automation", settings.automation_worker_id, process,
-                           settings.automation_worker_concurrency, settings.worker_job_timeout_seconds)
+        await drain_worker(
+            "automation",
+            settings.automation_worker_id,
+            process,
+            settings.automation_worker_concurrency,
+            settings.worker_job_timeout_seconds,
+        )
     except ModelConfigurationError:
         logger.warning("未配置模型，跳过本轮夜间计划调整")
     except Exception:
@@ -167,9 +176,13 @@ async def run_material_processing_job() -> None:
                 ),
                 web_fetcher=SafeWebFetcher(),
             )
-        await drain_worker("material", settings.material_worker_id,
-                           _material_processing_service.process_once,
-                           settings.material_worker_concurrency, settings.worker_job_timeout_seconds)
+        await drain_worker(
+            "material",
+            settings.material_worker_id,
+            _material_processing_service.process_once,
+            settings.material_worker_concurrency,
+            settings.worker_job_timeout_seconds,
+        )
     except ModelConfigurationError:
         logger.warning("未配置模型，暂不处理普通资料")
     except Exception:
@@ -274,12 +287,25 @@ async def run_roadmap_quiz_job() -> None:
                 model_name=settings.model_name,
             )
         await asyncio.gather(*(
-            drain_worker(queue, base_id, worker.process_once,
-                         settings.roadmap_quiz_worker_concurrency, settings.worker_job_timeout_seconds)
+            drain_worker(
+                queue,
+                base_id,
+                worker.process_once,
+                settings.roadmap_quiz_worker_concurrency,
+                settings.worker_job_timeout_seconds,
+            )
             for queue, base_id, worker in (
                 ("quiz", settings.roadmap_quiz_worker_id, _roadmap_quiz_worker),
-                ("diagnostic", settings.roadmap_quiz_worker_id + "-diagnostic", _roadmap_diagnostic_worker),
-                ("graduation", settings.roadmap_quiz_worker_id + "-graduation", _roadmap_graduation_worker),
+                (
+                    "diagnostic",
+                    settings.roadmap_quiz_worker_id + "-diagnostic",
+                    _roadmap_diagnostic_worker,
+                ),
+                (
+                    "graduation",
+                    settings.roadmap_quiz_worker_id + "-graduation",
+                    _roadmap_graduation_worker,
+                ),
             )
         ))
     except ModelConfigurationError:

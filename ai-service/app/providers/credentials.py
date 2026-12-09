@@ -1,9 +1,9 @@
 """按用户解析 AI 服务凭据与当前激活的模型配置。"""
 
+import logging
 from dataclasses import dataclass
 from enum import StrEnum
 from hashlib import sha256
-import logging
 from typing import Any
 
 import httpx

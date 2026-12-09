@@ -221,7 +221,11 @@ class JavaBackendClient:
         await self._request(
             "POST",
             f"/internal/roadmap-quiz-generation-jobs/{job_id}/heartbeat",
-            json={"workerId": worker_id, "leaseToken": lease_token, "leaseSeconds": self._worker_lease_seconds},
+            json={
+                "workerId": worker_id,
+                "leaseToken": lease_token,
+                "leaseSeconds": self._worker_lease_seconds,
+            },
         )
 
     async def complete_roadmap_quiz_job(

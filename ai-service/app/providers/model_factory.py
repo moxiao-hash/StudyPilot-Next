@@ -55,7 +55,8 @@ def create_chat_model(
     ).get_secret_value()
     if not resolved_key:
         raise ModelConfigurationError(
-            "尚未配置 DEEPSEEK_API_KEY 或模型提供商 API Key，请先在「设置 → AI 与连接」中配置并启用模型"
+            "尚未配置 DEEPSEEK_API_KEY 或模型提供商 API Key，"
+            "请先在「设置 → AI 与连接」中配置并启用模型"
         )
 
     effective_base_url = (

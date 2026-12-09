@@ -33,11 +33,11 @@ class HarnessCapabilityDescriptorExportTest {
     @Test
     void exportRealDescriptorsDeterministically() throws Exception {
         List<AgentToolDescriptor> catalog = registry.catalog();
-        assertEquals(65, catalog.size(), "Java 真实注册工具必须恰好为 65 个");
+        assertEquals(50, catalog.size(), "Java 真实注册工具必须恰好为 50 个");
 
         // 从真实 Java 源码配置文件动态解析提取 handler 绑定真值（非静态预置字典自证）
         Map<String, String> verifiedBindings = extractVerifiedHandlerBindingsFromSource();
-        assertEquals(65, verifiedBindings.size(), "必须能从 Java 源码配置完整提取 65 个工具的真实 Handler 绑定");
+        assertEquals(50, verifiedBindings.size(), "必须能从 Java 源码配置完整提取 50 个工具的真实 Handler 绑定");
 
         Path targetDir = Paths.get("../contracts/agent-capabilities/generated").toAbsolutePath().normalize();
         Files.createDirectories(targetDir);
@@ -82,7 +82,7 @@ class HarnessCapabilityDescriptorExportTest {
         Files.writeString(targetFile, json + "\n");
 
         assertTrue(Files.exists(targetFile));
-        assertEquals(65, array.size());
+        assertEquals(50, array.size());
     }
 
     // Map.of iteration order is randomized between JVMs. Canonicalize schema

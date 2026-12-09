@@ -24,12 +24,14 @@ describe('Production Bundle Boundary (M1-Z1 Codex requirement)', () => {
     const files: string[] = readdirSync(distDir).filter((f: string) => f.endsWith('.js'))
     expect(files.length).toBeGreaterThan(0)
 
+    // floating-agent-trigger/-panel are the M4+ production FloatingAgentHost testids
+    // (web/src/modules/floating-agent/FloatingAgentHost.vue) and are deliberately NOT
+    // forbidden here; all synthetic-identity / offline-demo / Fake Wire / localhost:8100
+    // leak boundaries below remain forbidden in the production bundle.
     const forbiddenPatterns = [
       'subject-offline-demo',
       'localhost:8100',
       '127.0.0.1:8100',
-      'floating-agent-trigger',
-      'floating-agent-panel',
       'user-syn-m1-demo',
       'synthetic-demo@studypilot.local',
       'M1 离线开发试用通道',
