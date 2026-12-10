@@ -3,6 +3,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import NodeView from './NodeView.vue'
+import { http } from '@/services/http'
 import { roadmapApi } from '@/services/roadmap'
 import type { RoadmapNode } from '@/types/roadmap'
 
@@ -104,5 +105,57 @@ describe('NodeView embedded Bilibili video player', () => {
 
     expect(wrapper.find('iframe').exists()).toBe(false)
     expect(wrapper.find('[data-testid="video-playlist"]').exists()).toBe(false)
+  })
+})
+
+
+describe('NodeView course import lectures', () => {
+  beforeEach(() => {
+    vi.resetAllMocks()
+    vi.mocked(roadmapApi.getNodeQuiz).mockRejectedValue({ response: { status: 404 } })
+  })
+
+  it('renders sanitized Markdown alongside the existing Bilibili player', async () => {
+    vi.mocked(roadmapApi.getNode).mockResolvedValue({
+      ...baseNode,
+      contentGenerationStatus: 'READY',
+      lectureMarkdown: '### 所有权示例\n\n**验证** <img onerror="alert(1)">',
+    })
+    const wrapper = await mountNode()
+    await flushPromises()
+    const lecture = wrapper.get('#node-self-study')
+    expect(lecture.get('[data-testid="node-lecture"] .ai-markdown-message h3').text()).toBe('所有权示例')
+    expect(lecture.get('[data-testid="node-lecture"] strong').text()).toBe('验证')
+    expect(lecture.find('[onerror]').exists()).toBe(false)
+    expect(lecture.get('iframe').attributes('src')).toContain('player.bilibili.com')
+    expect(lecture.text()).not.toContain('生成本节站内讲义')
+    wrapper.unmount()
+  })
+
+  it('generates a pending lecture, allows retry on FAILED and renders the result', async () => {
+    vi.mocked(roadmapApi.getNode).mockResolvedValue({ ...baseNode, contentGenerationStatus: 'PENDING' })
+    const post = vi.spyOn(http, 'post')
+      .mockResolvedValueOnce({ data: { ...baseNode, contentGenerationStatus: 'FAILED' } })
+      .mockResolvedValueOnce({ data: {
+        ...baseNode, contentGenerationStatus: 'READY', lectureMarkdown: '**新讲义**',
+      } })
+    try {
+      const wrapper = await mountNode()
+      await flushPromises()
+      const button = () => wrapper.get('[data-testid="generate-node-lecture"]')
+      expect(button().text()).toContain('生成本节站内讲义')
+      await button().trigger('click')
+      await flushPromises()
+      expect(button().text()).toContain('重新生成')
+      await button().trigger('click')
+      await flushPromises()
+      expect(post).toHaveBeenCalledTimes(2)
+      expect(post).toHaveBeenCalledWith(`/api/roadmaps/current/nodes/${baseNode.id}/generate-content`)
+      expect(wrapper.get('#node-self-study strong').text()).toBe('新讲义')
+      expect(wrapper.find('[data-testid="generate-node-lecture"]').exists()).toBe(false)
+      wrapper.unmount()
+    } finally {
+      post.mockRestore()
+    }
   })
 })

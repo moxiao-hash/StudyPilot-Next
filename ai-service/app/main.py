@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse, Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from app.api.artifact_reviews import router as artifact_reviews_router
+from app.api.course_imports import router as course_imports_router
 from app.api.model_status import router as model_status_router
 from app.api.plan_adjustments import build_plan_adjustment_service
 from app.api.plan_adjustments import router as plan_adjustments_router
@@ -455,6 +456,7 @@ async def request_correlation(request: Request, call_next):
         reset_request_id(token)
 
 
+app.include_router(course_imports_router)
 app.include_router(model_status_router)
 app.include_router(plan_adjustments_router)
 app.include_router(quiz_generation_router)

@@ -58,6 +58,8 @@ export interface RoadmapNode {
   diagnosticMastered: boolean
   displayStatus: RoadmapDisplayStatus
   version: number
+  lectureMarkdown?: string | null
+  contentGenerationStatus?: 'READY' | 'PENDING' | 'GENERATING' | 'FAILED'
   videoResources?: RoadmapVideoResource[]
   resources?: RoadmapResource[]
 }
