@@ -10,6 +10,7 @@ class IndexMaterial:
     title: str
     category: str
     privacy_level: str
+    space_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -21,3 +22,4 @@ class RetrievedEvidence:
     category: str
     privacy_level: str
     score: float
+    space_id: str | None = None

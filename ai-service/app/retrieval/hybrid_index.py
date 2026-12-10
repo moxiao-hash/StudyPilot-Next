@@ -129,6 +129,7 @@ class QdrantHybridIndex:
                 },
                 payload={
                     "ownerId": material.owner_id,
+                    "spaceId": material.space_id,
                     "materialId": material.material_id,
                     "title": material.title,
                     "category": material.category,
@@ -149,16 +150,23 @@ class QdrantHybridIndex:
         query: str,
         *,
         limit: int = 8,
+        space_id: str | None = None,
     ) -> list[RetrievedEvidence]:
         vector = self._embeddings.embed([query])[0]
-        owner_filter = models.Filter(
-            must=[
+        conditions: list[models.Condition] = [
+            models.FieldCondition(
+                key="ownerId",
+                match=models.MatchValue(value=owner_id),
+            )
+        ]
+        if space_id is not None:
+            conditions.append(
                 models.FieldCondition(
-                    key="ownerId",
-                    match=models.MatchValue(value=owner_id),
+                    key="spaceId",
+                    match=models.MatchValue(value=space_id),
                 )
-            ]
-        )
+            )
+        owner_filter = models.Filter(must=conditions)
         with self._access:
             results = self._client.query_points(
                 collection_name=self._collection,
@@ -193,6 +201,11 @@ class QdrantHybridIndex:
                 category=str(point.payload["category"]),
                 privacy_level=str(point.payload["privacyLevel"]),
                 score=float(point.score),
+                space_id=(
+                    str(point.payload["spaceId"])
+                    if point.payload.get("spaceId") is not None
+                    else None
+                ),
             )
             for point in results
             if point.payload is not None

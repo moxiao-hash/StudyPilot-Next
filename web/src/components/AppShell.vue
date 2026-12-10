@@ -5,6 +5,46 @@
         <span class="brand-logo">✈</span>
         <span class="brand-name">StudyPilot</span>
       </div>
+      <div class="space-switcher" data-testid="learning-space-switcher">
+        <div class="space-switcher-label">学习空间</div>
+        <div v-if="spacesStore.loading && !spacesStore.activeSpace" class="space-current">
+          加载中…
+        </div>
+        <template v-else-if="spacesStore.activeSpace">
+          <div class="space-current" data-testid="learning-space-current">
+            <span class="space-current-name">{{ spacesStore.activeSpace.name }}</span>
+            <span class="space-current-subject">{{ spacesStore.activeSpace.subject }}</span>
+          </div>
+          <select
+            class="space-select"
+            data-testid="learning-space-select"
+            aria-label="切换学习空间"
+            :value="spacesStore.activeSpace.id"
+            :disabled="spacesStore.loading"
+            @change="onSpaceChange"
+          >
+            <option
+              v-for="space in spacesStore.spaces"
+              :key="space.id"
+              :value="space.id"
+            >
+              {{ space.name }} · {{ space.subject }}
+            </option>
+          </select>
+        </template>
+        <div v-else class="space-current">暂无学习空间</div>
+        <button
+          type="button"
+          class="space-create-btn"
+          data-testid="learning-space-create-button"
+          @click="openCreateDialog"
+        >
+          + 新建学习空间
+        </button>
+        <div v-if="spacesStore.error" class="space-error" role="alert">
+          {{ spacesStore.error }}
+        </div>
+      </div>
       <nav class="nav">
         <template v-for="group in navGroups" :key="group.title">
           <div class="nav-group-title">{{ group.title }}</div>
@@ -53,19 +93,158 @@
         <router-view />
       </main>
     </div>
+    <div
+      v-if="showCreateDialog"
+      class="space-dialog-mask"
+      data-testid="learning-space-create-dialog"
+      @click.self="closeCreateDialog"
+    >
+      <form class="space-dialog" role="dialog" aria-modal="true" aria-label="新建学习空间" @submit.prevent="onCreateSubmit">
+        <h3 class="space-dialog-title">新建学习空间</h3>
+        <div class="form-field">
+          <label class="form-label" for="space-name">名称</label>
+          <input
+            id="space-name"
+            v-model="createForm.name"
+            class="input"
+            data-testid="learning-space-name-input"
+            placeholder="例如：Rust 系统编程"
+            maxlength="120"
+          />
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="space-subject">学科 / 主题</label>
+          <input
+            id="space-subject"
+            v-model="createForm.subject"
+            class="input"
+            data-testid="learning-space-subject-input"
+            placeholder="例如：Rust"
+            maxlength="120"
+          />
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="space-keywords">关键词（可选）</label>
+          <input
+            id="space-keywords"
+            v-model="createForm.scopeKeywords"
+            class="input"
+            data-testid="learning-space-keywords-input"
+            placeholder="例如：Rust, Cargo, Tokio, Async"
+            maxlength="1000"
+          />
+        </div>
+        <div class="form-field">
+          <label class="form-label" for="space-description">简介（可选）</label>
+          <input
+            id="space-description"
+            v-model="createForm.description"
+            class="input"
+            data-testid="learning-space-description-input"
+            placeholder="例如：从所有权到异步网络编程"
+            maxlength="1000"
+          />
+        </div>
+        <div v-if="createError" class="space-error" role="alert">{{ createError }}</div>
+        <div class="space-dialog-actions">
+          <button
+            type="button"
+            class="btn btn-secondary"
+            data-testid="learning-space-create-cancel"
+            :disabled="creating"
+            @click="closeCreateDialog"
+          >
+            取消
+          </button>
+          <button
+            type="submit"
+            class="btn btn-primary"
+            data-testid="learning-space-create-submit"
+            :disabled="creating"
+          >
+            创建学习空间
+          </button>
+        </div>
+      </form>
+    </div>
     <!-- 本地开发悬浮 Agent：仅本地回环+开发模式+已认证身份动态加载；正式构建为 null 且被构建树彻底排除 -->
     <component :is="FloatingAgentHost" v-if="FloatingAgentHost && isDevOfflineAgentAllowed" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, type Component } from 'vue'
+import { computed, defineAsyncComponent, ref, watch, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { useLearningSpacesStore } from '@/stores/learningSpaces'
 
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
+const spacesStore = useLearningSpacesStore()
+
+const showCreateDialog = ref(false)
+const creating = ref(false)
+const createError = ref<string | null>(null)
+const createForm = ref({ name: '', subject: '', scopeKeywords: '', description: '' })
+
+watch(
+  () => [auth.restored, auth.user?.id] as const,
+  ([restored, userId]) => {
+    if (restored && userId) {
+      void spacesStore.loadSpaces()
+    }
+  },
+  { immediate: true },
+)
+
+async function onSpaceChange(event: Event) {
+  const spaceId = (event.target as HTMLSelectElement).value
+  if (!spaceId) return
+  await spacesStore.activateSpace(spaceId)
+}
+
+function openCreateDialog() {
+  createForm.value = { name: '', subject: '', scopeKeywords: '', description: '' }
+  createError.value = null
+  showCreateDialog.value = true
+}
+
+function closeCreateDialog() {
+  if (creating.value) return
+  showCreateDialog.value = false
+}
+
+async function onCreateSubmit() {
+  const name = createForm.value.name.trim()
+  const subject = createForm.value.subject.trim()
+  if (!name || !subject) {
+    createError.value = '请填写学习空间名称与学科'
+    return
+  }
+  creating.value = true
+  createError.value = null
+  try {
+    const created = await spacesStore.createSpace({
+      name,
+      subject,
+      activate: true,
+      ...(createForm.value.scopeKeywords.trim()
+        ? { scopeKeywords: createForm.value.scopeKeywords.trim() }
+        : {}),
+      ...(createForm.value.description.trim()
+        ? { description: createForm.value.description.trim() }
+        : {}),
+    })
+    if (!created) {
+      createError.value = spacesStore.error ?? '创建学习空间失败，请稍后重试'
+      return
+    }
+    showCreateDialog.value = false
+  } finally {
+    creating.value = false
+  }
+}
 
 const isAgentRuntimeEnabled =
   import.meta.env.DEV || import.meta.env.VITE_AGENT_GATEWAY === 'http'
@@ -180,6 +359,97 @@ async function onLogout() {
   font-weight: 700;
   color: #fff;
   letter-spacing: 0.2px;
+}
+
+.space-switcher {
+  padding: 0 14px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.space-switcher-label {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: #5b6178;
+  margin-bottom: 6px;
+}
+
+.space-current {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 14px;
+  color: #fff;
+  margin-bottom: 8px;
+}
+
+.space-current-subject {
+  font-size: 12px;
+  color: var(--color-sidebar-text);
+}
+
+.space-select {
+  width: 100%;
+  padding: 7px 8px;
+  margin-bottom: 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+  font-size: 13px;
+}
+
+.space-create-btn {
+  width: 100%;
+  padding: 7px 8px;
+  border-radius: 8px;
+  border: 1px dashed rgba(255, 255, 255, 0.25);
+  background: transparent;
+  color: var(--color-sidebar-text);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.space-create-btn:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+}
+
+.space-error {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #fca5a5;
+}
+
+.space-dialog-mask {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 18, 30, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 500;
+  padding: 20px;
+}
+
+.space-dialog {
+  background: var(--color-surface);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
+  width: 100%;
+  max-width: 480px;
+  padding: 22px;
+}
+
+.space-dialog-title {
+  font-size: 16px;
+  margin: 0 0 14px;
+}
+
+.space-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 20px;
 }
 
 .nav {

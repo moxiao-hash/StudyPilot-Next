@@ -10,5 +10,18 @@ class AsyncHybridRetriever:
     def __init__(self, index: QdrantHybridIndex) -> None:
         self._index = index
 
-    async def search(self, owner_id: str, query: str) -> list[RetrievedEvidence]:
-        return await asyncio.to_thread(self._index.search, owner_id, query)
+    async def search(
+        self,
+        owner_id: str,
+        query: str,
+        *,
+        limit: int = 8,
+        space_id: str | None = None,
+    ) -> list[RetrievedEvidence]:
+        return await asyncio.to_thread(
+            self._index.search,
+            owner_id,
+            query,
+            limit=limit,
+            space_id=space_id,
+        )

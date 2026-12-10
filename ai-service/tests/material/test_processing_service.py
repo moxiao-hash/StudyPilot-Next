@@ -42,9 +42,11 @@ class StubAnalyzer:
 class RecordingIndex:
     def __init__(self) -> None:
         self.material_id: str | None = None
+        self.space_id: str | None = None
 
     def upsert(self, material, chunks) -> None:
         self.material_id = material.material_id
+        self.space_id = material.space_id
 
 
 @pytest.mark.anyio
@@ -149,3 +151,40 @@ async def test_builds_cloud_analyzer_for_claimed_job_owner() -> None:
 
     assert owners == ["owner-1"]
     assert backend.completed is not None
+
+
+@pytest.mark.anyio
+async def test_claimed_space_id_is_passed_to_index_material() -> None:
+    class SpacedBackend(FakeBackend):
+        async def claim_material_job(
+            self,
+            worker_id: str,
+            lease_seconds: int,
+        ) -> ProcessingJob:
+            return ProcessingJob(
+                job_id="job-space",
+                material_id="material-space",
+                owner_id="owner-1",
+                title="Rust 笔记",
+                material_type="TEXT",
+                category="PERSONAL_NOTE",
+                privacy_level="NORMAL",
+                space_id="space-rust",
+                space_subject="Rust",
+            )
+
+    backend = SpacedBackend()
+    index = RecordingIndex()
+    service = MaterialProcessingService(
+        backend,
+        StubAnalyzer(),
+        worker_id="worker-test",
+        index=index,
+    )
+
+    await service.process_once()
+
+    assert index.material_id == "material-space"
+    assert index.space_id == "space-rust"
+    assert backend.completed is not None
+    assert backend.failed is None
