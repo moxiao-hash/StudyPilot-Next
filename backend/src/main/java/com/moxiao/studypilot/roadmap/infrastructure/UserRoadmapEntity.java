@@ -35,6 +35,9 @@ public class UserRoadmapEntity {
     @Column(name = "active_slot", length = 20)
     private String activeSlot;
 
+    @Column(name = "space_id", length = 36)
+    private String spaceId;
+
     @Column(name = "enrolled_at", nullable = false)
     private Instant enrolledAt;
 
@@ -73,11 +76,34 @@ public class UserRoadmapEntity {
         this.updatedAt = now;
     }
 
+    /** Stage 1 学习空间切换：旧激活路线归档（满足 V24 ck_user_roadmap_active_slot）。 */
+    public void archive(Instant now) {
+        Objects.requireNonNull(now, "now must not be null");
+        if (status == UserRoadmapStatus.ACTIVE) {
+            this.status = UserRoadmapStatus.ARCHIVED;
+            this.activeSlot = null;
+            this.updatedAt = now;
+        }
+    }
+
+    /** Stage 1 学习空间切换：将归档/ superseded 路线恢复为唯一激活路线。 */
+    public void reactivate(Instant now) {
+        Objects.requireNonNull(now, "now must not be null");
+        this.status = UserRoadmapStatus.ACTIVE;
+        this.activeSlot = CURRENT_ACTIVE_SLOT;
+        this.updatedAt = now;
+    }
+
+    public void assignToSpace(String spaceId) {
+        this.spaceId = spaceId;
+    }
+
     public String getId() { return id; }
     public String getOwnerId() { return ownerId; }
     public String getTemplateId() { return templateId; }
     public UserRoadmapStatus getStatus() { return status; }
     public String getActiveSlot() { return activeSlot; }
+    public String getSpaceId() { return spaceId; }
     public Instant getEnrolledAt() { return enrolledAt; }
     public Instant getUpdatedAt() { return updatedAt; }
     public long getRowVersion() { return rowVersion; }

@@ -46,6 +46,12 @@ public class RoadmapTemplateEntity {
     @Column(name = "managed_by_admin", nullable = false)
     private boolean managedByAdmin;
 
+    @Column(name = "owner_id", length = 36)
+    private String ownerId;
+
+    @Column(name = "space_id", length = 36)
+    private String spaceId;
+
     public boolean isManagedByAdmin() {
         return managedByAdmin;
     }
@@ -74,6 +80,28 @@ public class RoadmapTemplateEntity {
         this.updatedAt = now;
     }
 
+    public RoadmapTemplateEntity(
+            String id,
+            String roadmapCode,
+            int templateVersion,
+            String title,
+            String description,
+            RoadmapPublicationStatus publicationStatus,
+            String contentChecksum,
+            Instant now,
+            String ownerId,
+            String spaceId
+    ) {
+        this(id, roadmapCode, templateVersion, title, description, publicationStatus, contentChecksum, now);
+        this.ownerId = ownerId;
+        this.spaceId = spaceId;
+    }
+
+    public void assignToSpaceOwner(String ownerId, String spaceId) {
+        this.ownerId = ownerId;
+        this.spaceId = spaceId;
+    }
+
     public String getId() { return id; }
     public String getRoadmapCode() { return roadmapCode; }
     public int getTemplateVersion() { return templateVersion; }
@@ -83,4 +111,6 @@ public class RoadmapTemplateEntity {
     public String getContentChecksum() { return contentChecksum; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }
+    public String getOwnerId() { return ownerId; }
+    public String getSpaceId() { return spaceId; }
 }
