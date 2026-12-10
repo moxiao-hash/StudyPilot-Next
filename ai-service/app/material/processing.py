@@ -21,6 +21,8 @@ class ProcessingJob:
     category: str
     privacy_level: str
     source_url: str | None = None
+    space_id: str | None = None
+    space_subject: str | None = None
 
 
 class ProcessingBackend(Protocol):
@@ -111,6 +113,7 @@ class MaterialProcessingService:
                         title=job.title,
                         category=job.category,
                         privacy_level=job.privacy_level,
+                        space_id=job.space_id,
                     ),
                     chunks,
                 )

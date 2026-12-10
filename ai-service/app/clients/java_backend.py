@@ -590,6 +590,8 @@ class JavaBackendClient:
             category=body["category"],
             privacy_level=body["privacyLevel"],
             source_url=body.get("sourceUrl"),
+            space_id=body.get("spaceId"),
+            space_subject=body.get("spaceSubject"),
         )
 
     async def download_material_content(self, material_id: str) -> bytes:

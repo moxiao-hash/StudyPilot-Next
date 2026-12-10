@@ -4,6 +4,8 @@
 分别维护一套容易漂移的产品边界。
 """
 
+from dataclasses import dataclass
+
 STUDYPILOT_SCOPE = (
     "Java、Spring Boot、MySQL、Vue/TypeScript、Python/FastAPI、"
     "DeepSeek API、LangChain/LangGraph、RAG/Qdrant/Tavily、Git/Docker"
@@ -15,6 +17,41 @@ STUDYPILOT_SCOPE_POLICY = (
     "教程类资料优先黑马程序员，并使用官方文档交叉验证；"
     "版本、兼容性、当前 API 等时效事实优先官方文档。"
 )
+
+
+@dataclass(frozen=True)
+class LearningScope:
+    """当前学习空间的学科范围。
+
+    ``is_builtin_java_ai`` 为真（或未传 scope，即默认调用）时保持原有
+    Java + AI 内置路线的检索策略；任意自定义空间则按其 ``subject``
+    泛化，绝不注入 Java 专属来源。
+    """
+
+    subject: str
+    scope_keywords: str | None = None
+    is_builtin_java_ai: bool = False
+
+
+def build_scope_policy(scope: LearningScope | None = None) -> str:
+    """生成当前学习空间的范围策略文案。
+
+    无参、内置 Java + AI 空间返回历史固定策略（100% 向后兼容）；
+    自定义空间返回按学科泛化的策略。
+    """
+
+    if scope is None or scope.is_builtin_java_ai:
+        return STUDYPILOT_SCOPE_POLICY
+    subject = scope.subject.strip() or "当前学科"
+    keywords = (scope.scope_keywords or "").strip()
+    scope_text = f"（范围关键词：{keywords}）" if keywords else ""
+    return (
+        f"StudyPilot 当前学习空间的学科为：{subject}{scope_text}。"
+        "请围绕该学科组织学习内容，不要混入无关学科；"
+        "教程类资料优先选择与该学科相关的中文课程与官方文档交叉验证；"
+        "版本、兼容性、当前 API 等时效事实优先官方文档。"
+    )
+
 
 FRESH_FACT_MARKERS = (
     "当前",
@@ -60,15 +97,24 @@ def is_tutorial_query(query: str) -> bool:
     return any(marker in lowered for marker in TUTORIAL_MARKERS)
 
 
-def build_learning_web_query(query: str) -> str:
-    """为教程检索增加黑马优先提示，但不改写版本事实查询。
+def build_learning_web_query(query: str, *, scope: LearningScope | None = None) -> str:
+    """为教程检索增加来源优先提示，但不改写版本事实查询。
 
     版本问题应让搜索服务优先命中官方资料，不能因为一句话同时包含
     “教程”就被限定在某一家课程来源中。
+
+    无参或内置 Java + AI 空间保持历史行为（黑马程序员优先）；
+    自定义空间按学科泛化为 ``B站 {subject} {query}``，且绝不注入
+    ``黑马程序员 itheima``。时效/版本查询在所有空间下保持原样。
     """
 
     if needs_fresh_facts(query):
         return query
-    if is_tutorial_query(query):
+    if not is_tutorial_query(query):
+        return query
+    if scope is None or scope.is_builtin_java_ai:
         return f"黑马程序员 itheima B站 {query}"
-    return query
+    subject = scope.subject.strip()
+    if not subject:
+        return query
+    return f"B站 {subject} {query}"

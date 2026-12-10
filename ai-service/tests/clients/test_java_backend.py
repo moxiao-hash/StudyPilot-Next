@@ -614,3 +614,33 @@ def test_create_confirmed_plan_sends_plan_and_tasks_atomically() -> None:
 
     assert result.plan.status == "CONFIRMED"
     assert result.tasks[0].plan_id == result.plan.id
+
+
+def test_claim_material_job_reads_space_id_and_subject() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.method == "POST"
+        assert request.url.path == "/internal/material-processing-jobs/claim"
+        return httpx.Response(
+            200,
+            json={
+                "jobId": "job-1",
+                "materialId": "material-1",
+                "ownerId": "owner-1",
+                "title": "Rust 笔记",
+                "materialType": "TEXT",
+                "category": "PERSONAL_NOTE",
+                "privacyLevel": "NORMAL",
+                "spaceId": "space-rust",
+                "spaceSubject": "Rust",
+            },
+        )
+
+    async def call_client():
+        client = JavaBackendClient(build_settings(), transport=httpx.MockTransport(handler))
+        return await client.claim_material_job("worker-1", 120)
+
+    job = asyncio.run(call_client())
+
+    assert job is not None
+    assert job.space_id == "space-rust"
+    assert job.space_subject == "Rust"
