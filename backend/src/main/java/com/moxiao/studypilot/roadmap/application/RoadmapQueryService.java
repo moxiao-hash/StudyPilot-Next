@@ -505,7 +505,8 @@ public class RoadmapQueryService {
                 state.isDiagnosticMastered(),
                 displayStatus(state).name(),
                 state.getRowVersion(),
-                videoResources(node.videoResourcesJson(), node.id()), nodeResources);
+                videoResources(node.videoResourcesJson(), node.id()), nodeResources,
+                node.lectureMarkdown(), node.contentGenerationStatus().name());
     }
 
     private List<RoadmapNodeResponse.VideoResource> videoResources(String json, String nodeId) {

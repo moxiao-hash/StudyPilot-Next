@@ -1,5 +1,6 @@
 package com.moxiao.studypilot.roadmap.application;
 
+import com.moxiao.studypilot.roadmap.domain.ContentGenerationStatus;
 import com.moxiao.studypilot.roadmap.infrastructure.RoadmapModuleEntity;
 import com.moxiao.studypilot.roadmap.infrastructure.RoadmapNodeEntity;
 import com.moxiao.studypilot.roadmap.infrastructure.RoadmapNodePrerequisiteEntity;
@@ -42,12 +43,19 @@ record CachedRoadmapTemplateSnapshot(Template template, List<Stage> stages, List
     record Node(String id, String stageId, String moduleId, String nodeCode, int nodeOrder, String title,
                 String objectivesJson, String highFrequencyJson, String commonMistakesJson, String searchKeywordsJson,
                 int estimatedMinutes, int practiceMinutes, String difficulty, boolean requiredNode,
-                String videoResourcesJson) {
+                String videoResourcesJson, String lectureMarkdown, ContentGenerationStatus contentGenerationStatus) {
+        Node {
+            if (contentGenerationStatus == null) {
+                contentGenerationStatus = ContentGenerationStatus.READY;
+            }
+        }
+
         static Node from(RoadmapNodeEntity row) {
             return new Node(row.getId(), row.getStageId(), row.getModuleId(), row.getNodeCode(), row.getNodeOrder(),
                     row.getTitle(), row.getObjectivesJson(), row.getHighFrequencyJson(), row.getCommonMistakesJson(),
                     row.getSearchKeywordsJson(), row.getEstimatedMinutes(), row.getPracticeMinutes(),
-                    row.getDifficulty(), row.isRequiredNode(), row.getVideoResourcesJson());
+                    row.getDifficulty(), row.isRequiredNode(), row.getVideoResourcesJson(),
+                    row.getLectureMarkdown(), row.getContentGenerationStatus());
         }
     }
 

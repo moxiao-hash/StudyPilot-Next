@@ -1,6 +1,9 @@
 package com.moxiao.studypilot.roadmap.infrastructure;
 
+import com.moxiao.studypilot.roadmap.domain.ContentGenerationStatus;
 import jakarta.persistence.Column;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
@@ -65,6 +68,13 @@ public class RoadmapNodeEntity {
 
     @Column(name = "video_resources_json", columnDefinition = "LONGTEXT")
     private String videoResourcesJson = "[]";
+
+    @Column(name = "lecture_markdown", columnDefinition = "LONGTEXT")
+    private String lectureMarkdown;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "content_generation_status", nullable = false, length = 20)
+    private ContentGenerationStatus contentGenerationStatus = ContentGenerationStatus.READY;
 
     protected RoadmapNodeEntity() {
     }
@@ -153,5 +163,20 @@ public class RoadmapNodeEntity {
     public String getVideoResourcesJson() { return videoResourcesJson == null ? "[]" : videoResourcesJson; }
     public void setVideoResourcesJson(String videoResourcesJson) {
         this.videoResourcesJson = videoResourcesJson == null ? "[]" : videoResourcesJson;
+    }
+    public String getLectureMarkdown() { return lectureMarkdown; }
+    public ContentGenerationStatus getContentGenerationStatus() { return contentGenerationStatus; }
+
+    public void deferContentGeneration() {
+        contentGenerationStatus = ContentGenerationStatus.PENDING;
+    }
+
+    public void completeContentGeneration(String markdown) {
+        lectureMarkdown = Objects.requireNonNull(markdown, "markdown");
+        contentGenerationStatus = ContentGenerationStatus.READY;
+    }
+
+    public void failContentGeneration() {
+        contentGenerationStatus = ContentGenerationStatus.FAILED;
     }
 }

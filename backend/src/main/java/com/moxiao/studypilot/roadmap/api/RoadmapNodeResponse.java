@@ -29,7 +29,9 @@ public record RoadmapNodeResponse(
         String displayStatus,
         long version,
         List<VideoResource> videoResources,
-        @JsonInclude(JsonInclude.Include.NON_NULL) List<NodeResource> resources
+        @JsonInclude(JsonInclude.Include.NON_NULL) List<NodeResource> resources,
+        @JsonInclude(JsonInclude.Include.NON_NULL) String lectureMarkdown,
+        String contentGenerationStatus
 ) {
     public record VideoResource(
             String bvid,
