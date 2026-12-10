@@ -1,5 +1,17 @@
 <template>
   <main class="page roadmap-page">
+    <div class="roadmap-import-actions">
+      <button class="btn btn-primary" type="button" @click="openCourseImport">✨ AI 搜学建课</button>
+    </div>
+    <div v-if="importResult" class="card roadmap-import-result" role="status">
+      <p>课程已导入。已生成 {{ importResult.stage1ReadyNodeCount }} 节讲义，{{ importResult.pendingNodeCount }} 节待生成。</p>
+      <ul v-if="importResult.warnings.length">
+        <li v-for="(warning, index) in importResult.warnings" :key="index">{{ warning }}</li>
+      </ul>
+    </div>
+    <CourseImportModal
+      v-if="importOpen" :space-id="importSpaceId" @close="importOpen = false" @imported="onCourseImported"
+    />
     <LoadingBlock v-if="loading && !roadmap" text="正在整理学习路线…" />
 
     <section v-else-if="notEnrolled" class="card roadmap-empty" aria-labelledby="roadmap-empty-title">
@@ -126,12 +138,16 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, onUnmounted, ref } from 'vue'
+import { useBusinessDataRefresh } from '@/composables/useBusinessDataRefresh'
 import LoadingBlock from '@/components/LoadingBlock.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import type { CourseImportConfirmation } from '@/services/current/courseImports'
 import { roadmapApi } from '@/services/roadmap'
 import type { RoadmapMap, RoadmapUpgrade } from '@/types/roadmap'
+import CourseImportModal from './components/CourseImportModal.vue'
 import RoadmapGraph from './components/RoadmapGraph.vue'
 import RoadmapList from './components/RoadmapList.vue'
+import { dispatchLearningDataChanged, useLearningSpacesStore } from '@/stores/learningSpaces'
 import { useUiActionAdapterStore, type PageAdapters } from '@/stores/uiActionAdapter'
 
 const roadmap = ref<RoadmapMap | null>(null)
@@ -145,6 +161,10 @@ const upgradeDialogOpen = ref(false)
 const upgradeLoading = ref(false)
 const upgradeError = ref('')
 const viewMode = ref<'graph' | 'list'>('graph')
+const importOpen = ref(false)
+const importSpaceId = ref<string>()
+const importResult = ref<CourseImportConfirmation | null>(null)
+const spacesStore = useLearningSpacesStore()
 const uiActionAdapterStore = useUiActionAdapterStore()
 let active = true
 let requestSequence = 0
@@ -219,6 +239,20 @@ async function load(): Promise<boolean> {
   }
 }
 
+function openCourseImport() {
+  importSpaceId.value = spacesStore.activeSpace?.id
+  importOpen.value = true
+}
+
+async function onCourseImported(result: CourseImportConfirmation) {
+  importOpen.value = false
+  importResult.value = result
+  await spacesStore.loadSpaces()
+  dispatchLearningDataChanged(result.spaceId)
+}
+
+useBusinessDataRefresh(load)
+
 function retryLoad() {
   if (loading.value) return
   void load().catch(() => {})
@@ -289,6 +323,9 @@ onUnmounted(() => {
 
 <style scoped>
 .roadmap-page { max-width: 1160px; }
+.roadmap-import-actions { display: flex; justify-content: flex-end; margin-bottom: 12px; }
+.roadmap-import-result { margin-bottom: 12px; }
+.roadmap-import-result p { margin: 0; }
 .roadmap-kicker {
   margin: 0 0 7px;
   color: var(--color-primary);

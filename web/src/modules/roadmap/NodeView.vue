@@ -121,6 +121,19 @@
             <p class="node-section-index">02</p>
             <h2 id="self-study-title">自主学习</h2>
 
+            <div v-if="node.lectureMarkdown" class="study-subsection" data-testid="node-lecture">
+              <h3>站内讲义</h3>
+              <AiMarkdownMessage :content="node.lectureMarkdown" />
+            </div>
+            <div v-if="canGenerateLecture || lectureBusy || lectureError" class="study-subsection">
+              <p v-if="lectureBusy" role="status" class="muted">正在生成站内讲义…</p>
+              <button
+                v-if="canGenerateLecture" class="btn btn-secondary" type="button"
+                data-testid="generate-node-lecture" :disabled="lectureBusy" @click="generateLecture"
+              >{{ node.contentGenerationStatus === 'FAILED' ? '重新生成' : '✨ 生成本节站内讲义' }}</button>
+              <p v-if="lectureError" class="alert alert-danger" role="alert">{{ lectureError }}</p>
+            </div>
+
             <div v-if="activeVideo" id="node-video" class="node-video-block">
               <div class="node-video-block__head">
                 <div>
@@ -282,10 +295,12 @@
 
 <script setup lang="ts">
 import RoadmapResourceAccess from '@/components/RoadmapResourceAccess.vue'
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
+import AiMarkdownMessage from '@/components/AiMarkdownMessage.vue'
 import LoadingBlock from '@/components/LoadingBlock.vue'
 import { useBusinessDataRefresh } from '@/composables/useBusinessDataRefresh'
+import { generateNodeContent } from '@/services/current/courseImports'
 import { describeError } from '@/services/http'
 import { roadmapApi } from '@/services/roadmap'
 import type { RoadmapMap, RoadmapNode, RoadmapNodeQuiz } from '@/types/roadmap'
@@ -302,6 +317,8 @@ const notFound = ref(false)
 const summary = ref('')
 const checkInError = ref('')
 const quizError = ref('')
+const lectureError = ref('')
+const lectureRequests = reactive(new Set<string>())
 const submittingCheckIn = ref(false)
 const submittingVerification = ref(false)
 const retryingQuiz = ref(false)
@@ -334,6 +351,10 @@ const statusLabel = computed(() => node.value ? labels[node.value.displayStatus]
 const artifactLabel = computed(() => node.value ? artifactLabels[node.value.artifactStatus] : '')
 const quizStatusText = computed(() => node.value ? quizLabels[node.value.quizStatus] : '')
 const isLegacyNode = computed(() => node.value?.id.includes('studypilot-java-ai-v1-') ?? false)
+const canGenerateLecture = computed(() => node.value?.contentGenerationStatus === 'PENDING'
+  || node.value?.contentGenerationStatus === 'FAILED')
+const lectureBusy = computed(() => !!node.value && (lectureRequests.has(node.value.id)
+  || node.value.contentGenerationStatus === 'GENERATING'))
 const videos = computed(() => node.value?.videoResources ?? [])
 const activeVideo = computed(() => videos.value[activeVideoIndex.value] ?? videos.value[0] ?? null)
 const totalVideoMinutes = computed(() => {
@@ -375,6 +396,7 @@ async function loadNode() {
   summary.value = ''
   checkInError.value = ''
   quizError.value = ''
+  lectureError.value = ''
   prerequisiteIds.value = {}
   prerequisiteResolution.value = 'unavailable'
   activeVideoIndex.value = 0
@@ -420,11 +442,43 @@ function schedulePoll(nodeId: string, sequence: number) {
 }
 
 async function refreshNodeSnapshot(nodeId: string, sequence: number) {
+  const snapshot = node.value
   try {
     const result = await roadmapApi.getNode(nodeId)
-    if (active && sequence === requestSequence) node.value = result
+    if (active && sequence === requestSequence && node.value === snapshot) node.value = result
   } catch {
     // Quiz actions remain usable if this optional progress refresh fails.
+  }
+}
+
+async function generateLecture() {
+  if (!node.value || !canGenerateLecture.value || lectureBusy.value) return
+  const nodeId = node.value.id
+  const routeId = route.params.id
+  const isCurrentNode = () => active && route.params.id === routeId && node.value?.id === nodeId
+  lectureError.value = ''
+  lectureRequests.add(nodeId)
+  try {
+    const result = await generateNodeContent(nodeId)
+    if (isCurrentNode() && node.value) {
+      const current = node.value
+      node.value = {
+        ...current,
+        lectureMarkdown: result.lectureMarkdown,
+        contentGenerationStatus: result.contentGenerationStatus,
+        objectives: result.objectives,
+        highFrequency: result.highFrequency,
+        commonMistakes: result.commonMistakes,
+      }
+      if (result.contentGenerationStatus === 'FAILED') lectureError.value = '生成讲义失败，请重试。'
+    }
+  } catch (cause) {
+    if (isCurrentNode()) {
+      lectureError.value = `生成讲义失败。${describeError(cause)}`
+      await refreshNodeSnapshot(nodeId, requestSequence)
+    }
+  } finally {
+    lectureRequests.delete(nodeId)
   }
 }
 
