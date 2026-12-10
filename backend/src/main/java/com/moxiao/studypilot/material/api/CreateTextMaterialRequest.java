@@ -10,6 +10,15 @@ public record CreateTextMaterialRequest(
         @NotBlank @Size(max = 180) String title,
         @NotBlank @Size(max = 200_000) String content,
         @NotNull MaterialCategory category,
-        @NotNull PrivacyLevel privacyLevel
+        @NotNull PrivacyLevel privacyLevel,
+        @Size(max = 36) String spaceId
 ) {
+    public CreateTextMaterialRequest(
+            String title,
+            String content,
+            MaterialCategory category,
+            PrivacyLevel privacyLevel
+    ) {
+        this(title, content, category, privacyLevel, null);
+    }
 }

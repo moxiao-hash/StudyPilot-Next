@@ -64,16 +64,20 @@ public class MaterialController {
             @RequestParam String title,
             @RequestParam MaterialCategory category,
             @RequestParam PrivacyLevel privacyLevel,
-            @RequestParam MultipartFile file
+            @RequestParam MultipartFile file,
+            @RequestParam(required = false) String spaceId
     ) {
         return MaterialResponse.from(
-                service.createFile(user.id(), title, category, privacyLevel, file)
+                service.createFile(user.id(), title, category, privacyLevel, file, spaceId)
         );
     }
 
     @GetMapping
-    public List<MaterialResponse> list(@AuthenticationPrincipal AuthenticatedUser user) {
-        return service.list(user.id()).stream().map(MaterialResponse::from).toList();
+    public List<MaterialResponse> list(
+            @AuthenticationPrincipal AuthenticatedUser user,
+            @RequestParam(required = false) String spaceId
+    ) {
+        return service.list(user.id(), spaceId).stream().map(MaterialResponse::from).toList();
     }
 
     @GetMapping("/{materialId}")

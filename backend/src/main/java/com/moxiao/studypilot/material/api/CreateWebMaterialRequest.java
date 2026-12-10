@@ -10,6 +10,15 @@ public record CreateWebMaterialRequest(
         @NotBlank @Size(max = 180) String title,
         @NotBlank @Size(max = 2048) String url,
         @NotNull MaterialCategory category,
-        @NotNull PrivacyLevel privacyLevel
+        @NotNull PrivacyLevel privacyLevel,
+        @Size(max = 36) String spaceId
 ) {
+    public CreateWebMaterialRequest(
+            String title,
+            String url,
+            MaterialCategory category,
+            PrivacyLevel privacyLevel
+    ) {
+        this(title, url, category, privacyLevel, null);
+    }
 }

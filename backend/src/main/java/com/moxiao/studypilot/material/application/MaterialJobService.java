@@ -1,6 +1,7 @@
 package com.moxiao.studypilot.material.application;
 
-import com.moxiao.studypilot.shared.jobs.JobClaimMetrics;
+import com.moxiao.studypilot.learningspace.LearningSpaceEntity;
+import com.moxiao.studypilot.learningspace.LearningSpaceJpaRepository;
 import com.moxiao.studypilot.material.api.MaterialJobResponse;
 import com.moxiao.studypilot.material.api.CompleteMaterialJobRequest;
 import com.moxiao.studypilot.material.infrastructure.MaterialChunkEntity;
@@ -10,6 +11,7 @@ import com.moxiao.studypilot.material.infrastructure.MaterialJpaRepository;
 import com.moxiao.studypilot.material.infrastructure.MaterialProcessingJobEntity;
 import com.moxiao.studypilot.material.infrastructure.MaterialProcessingJobJpaRepository;
 import com.moxiao.studypilot.shared.error.ResourceNotFoundException;
+import com.moxiao.studypilot.shared.jobs.JobClaimMetrics;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,6 +24,7 @@ public class MaterialJobService {
     private final MaterialProcessingJobJpaRepository jobRepository;
     private final MaterialJpaRepository materialRepository;
     private final MaterialChunkJpaRepository chunkRepository;
+    private final LearningSpaceJpaRepository learningSpaceRepository;
 
     private final JobClaimMetrics claimMetrics;
 
@@ -29,12 +32,14 @@ public class MaterialJobService {
             JobClaimMetrics claimMetrics,
             MaterialProcessingJobJpaRepository jobRepository,
             MaterialJpaRepository materialRepository,
-            MaterialChunkJpaRepository chunkRepository
+            MaterialChunkJpaRepository chunkRepository,
+            LearningSpaceJpaRepository learningSpaceRepository
     ) {
         this.claimMetrics = claimMetrics;
         this.jobRepository = jobRepository;
         this.materialRepository = materialRepository;
         this.chunkRepository = chunkRepository;
+        this.learningSpaceRepository = learningSpaceRepository;
     }
 
     @Transactional
@@ -45,8 +50,13 @@ public class MaterialJobService {
         job.claim(workerId, now.plusSeconds(leaseSeconds), now);
         MaterialEntity material = material(job.getMaterialId());
         material.markProcessing(now);
+        String spaceId = material.getSpaceId();
+        String spaceSubject = spaceId == null ? null : learningSpaceRepository
+                .findByIdAndOwnerId(spaceId, material.getOwnerId())
+                .map(LearningSpaceEntity::getSubject)
+                .orElse(null);
         claimMetrics.claimed("material");
-        return MaterialJobResponse.from(job, material);
+        return MaterialJobResponse.from(job, material, spaceId, spaceSubject);
     }
 
     @Transactional

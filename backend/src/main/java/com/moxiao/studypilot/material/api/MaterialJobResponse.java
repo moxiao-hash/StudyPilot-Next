@@ -1,5 +1,6 @@
 package com.moxiao.studypilot.material.api;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.moxiao.studypilot.material.domain.MaterialCategory;
 import com.moxiao.studypilot.material.domain.MaterialJobStatus;
 import com.moxiao.studypilot.material.domain.MaterialType;
@@ -22,11 +23,22 @@ public record MaterialJobResponse(
         String mediaType,
         MaterialJobStatus status,
         int attemptCount,
-        Instant leaseExpiresAt
+        Instant leaseExpiresAt,
+        @JsonInclude(JsonInclude.Include.NON_NULL) String spaceId,
+        @JsonInclude(JsonInclude.Include.NON_NULL) String spaceSubject
 ) {
     public static MaterialJobResponse from(
             MaterialProcessingJobEntity job,
             MaterialEntity material
+    ) {
+        return from(job, material, null, null);
+    }
+
+    public static MaterialJobResponse from(
+            MaterialProcessingJobEntity job,
+            MaterialEntity material,
+            String spaceId,
+            String spaceSubject
     ) {
         return new MaterialJobResponse(
                 job.getId(),
@@ -41,7 +53,9 @@ public record MaterialJobResponse(
                 material.getMediaType(),
                 job.getStatus(),
                 job.getAttemptCount(),
-                job.getLeaseExpiresAt()
+                job.getLeaseExpiresAt(),
+                spaceId,
+                spaceSubject
         );
     }
 }
