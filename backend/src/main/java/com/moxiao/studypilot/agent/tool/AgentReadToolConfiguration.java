@@ -53,8 +53,9 @@ public class AgentReadToolConfiguration {
     AgentToolHandler learningContextTool(
             ObjectMapper mapper, AgentLearningContextService service
     ) {
+        ObjectMapper output = AgentMaterialOutput.withoutSpaceId(mapper);
         return read(mapper, "learning.context.get", "CONTEXT", Map.of(), Set.of(),
-                (context, arguments) -> service.get(context.ownerId()));
+                (context, arguments) -> output.valueToTree(service.get(context.ownerId())));
     }
 
     @Bean
@@ -205,17 +206,19 @@ public class AgentReadToolConfiguration {
 
     @Bean
     AgentToolHandler materialsTool(ObjectMapper mapper, MaterialService service) {
+        ObjectMapper output = AgentMaterialOutput.withoutSpaceId(mapper);
         return read(mapper, "materials.list", "MATERIAL", Map.of(), Set.of(),
-                (context, arguments) -> service.list(context.ownerId()).stream()
-                        .map(MaterialResponse::from).toList());
+                (context, arguments) -> output.valueToTree(service.list(context.ownerId()).stream()
+                        .map(MaterialResponse::from).toList()));
     }
 
     @Bean
     AgentToolHandler materialTool(ObjectMapper mapper, MaterialService service) {
+        ObjectMapper output = AgentMaterialOutput.withoutSpaceId(mapper);
         return read(mapper, "materials.get", "MATERIAL",
                 Map.of("materialId", "string"), Set.of("materialId"),
-                (context, arguments) -> MaterialResponse.from(service.get(
-                        context.ownerId(), text(arguments, "materialId"))));
+                (context, arguments) -> output.valueToTree(MaterialResponse.from(service.get(
+                        context.ownerId(), text(arguments, "materialId")))));
     }
 
     @Bean

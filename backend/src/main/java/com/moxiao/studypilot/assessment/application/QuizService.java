@@ -1,5 +1,6 @@
 package com.moxiao.studypilot.assessment.application;
 
+import com.moxiao.studypilot.learningspace.LearningSpaceScopeResolver;
 import com.moxiao.studypilot.shared.jobs.JobClaimMetrics;
 import com.moxiao.studypilot.assessment.api.CreateQuizRequest;
 import com.moxiao.studypilot.assessment.api.QuizAttemptResponse;
@@ -36,6 +37,7 @@ import com.moxiao.studypilot.roadmap.application.RoadmapQuizProgressService;
 import com.moxiao.studypilot.roadmap.application.RoadmapStageGraduationService;
 import com.moxiao.studypilot.roadmap.application.RoadmapDiagnosticService;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -44,6 +46,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import tools.jackson.databind.ObjectMapper;
@@ -73,6 +76,8 @@ public class QuizService {
 
     private final JobClaimMetrics claimMetrics;
 
+    private final LearningSpaceScopeResolver spaceResolver;
+
     public QuizService(
             JobClaimMetrics claimMetrics,
             UserAccountJpaRepository userRepository,
@@ -93,8 +98,10 @@ public class QuizService {
             RoadmapQuizProgressService roadmapQuizProgressService,
             RoadmapStageGraduationService roadmapStageGraduationService,
             RoadmapDiagnosticService roadmapDiagnosticService,
-            WrongQuestionService wrongQuestionService
+            WrongQuestionService wrongQuestionService,
+            LearningSpaceScopeResolver spaceResolver
     ) {
+        this.spaceResolver = spaceResolver;
         this.claimMetrics = claimMetrics;
         this.userRepository = userRepository;
         this.quizRepository = quizRepository;
@@ -408,7 +415,7 @@ public class QuizService {
         QuizAttemptStatus attemptStatus = submittedCode.isEmpty()
                 ? QuizAttemptStatus.GRADED
                 : QuizAttemptStatus.EVALUATING;
-        QuizAttemptEntity attempt = attemptRepository.save(new QuizAttemptEntity(
+        QuizAttemptEntity attempt = new QuizAttemptEntity(
                 attemptId,
                 quizId,
                 ownerId,
@@ -420,7 +427,9 @@ public class QuizService {
                 null,
                 null,
                 now
-        ));
+        );
+        attempt.assignSpace(spaceResolver.resolveActiveSpaceId(ownerId));
+        attemptRepository.save(attempt);
         QuizAttemptResponse.ReviewProgress reviewProgress = null;
         if (!submittedCode.isEmpty()) {
             if (bundle.quiz().getPurpose() == RoadmapQuizPurpose.NODE) {
@@ -433,7 +442,7 @@ public class QuizService {
             bundle.questions().stream()
                     .filter(question -> question.getType() != QuestionType.CODING)
                     .forEach(question -> recordMastery(
-                            ownerId,
+                            attempt,
                             question.getKnowledgePoint(),
                             submitted.get(question.getId()).equals(question.getCorrectAnswers())
                                     ? 100.0 : 0.0,
@@ -441,7 +450,7 @@ public class QuizService {
                             attemptId,
                             now
                     ));
-            recordAssociatedTaskMastery(bundle.quiz(), now);
+            recordAssociatedTaskMastery(bundle.quiz(), attempt, now);
             reviewTaskCandidateService.createCandidates(
                     bundle.quiz(), attemptId, Set.of()
             );
@@ -525,7 +534,7 @@ public class QuizService {
         attempt.complete(finalScore, objectMapper.writeValueAsString(evaluations), now);
         job.complete(now);
         recordCompletedAttemptMastery(attempt, questions, evaluations, now);
-        recordAssociatedTaskMastery(quiz, now);
+        recordAssociatedTaskMastery(quiz, attempt, now);
         Set<String> weakCodingPoints = evaluations.stream()
                 .filter(item -> ((Number) item.get("score")).doubleValue() < 70)
                 .map(item -> String.valueOf(item.get("questionId")))
@@ -718,7 +727,13 @@ public class QuizService {
 
     @Transactional(readOnly = true)
     public List<MasteryEntity> listMastery(String ownerId) {
-        return masteryRepository.findAllByOwnerIdOrderByScoreAsc(ownerId);
+        return listMastery(ownerId, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<MasteryEntity> listMastery(String ownerId, String spaceId) {
+        return masteryRepository.findAll(spaceResolver.resolveListScope(ownerId, spaceId).ownedBy(ownerId),
+                Sort.by("score"));
     }
 
     @Transactional
@@ -735,12 +750,12 @@ public class QuizService {
                 .collect(java.util.stream.Collectors.toSet());
         Instant now = Instant.now();
         List<MasteryEntity> updated = new ArrayList<>();
+        var scope = spaceResolver.resolveAttemptScope(ownerId, attempt.getSpaceId());
         for (SelfAssessmentRequest.Rating rating : request.ratings()) {
             if (!allowedPoints.contains(rating.knowledgePoint())) {
                 throw new IllegalArgumentException("只能评价本次测验包含的知识点");
             }
-            MasteryEntity mastery = masteryRepository
-                    .findByOwnerIdAndKnowledgePoint(ownerId, rating.knowledgePoint())
+            MasteryEntity mastery = findMastery(ownerId, scope, rating.knowledgePoint())
                     .orElseThrow(() -> new ResourceNotFoundException("知识点掌握度不存在"));
             mastery.recordSelfAssessment(rating.score(), now);
             masteryEvidenceRepository.save(new MasteryEvidenceEntity(
@@ -785,7 +800,7 @@ public class QuizService {
                 weight = 1.0;
             }
             recordMastery(
-                    attempt.getOwnerId(), question.getKnowledgePoint(), questionScore,
+                    attempt, question.getKnowledgePoint(), questionScore,
                     weight, attempt.getId(), now
             );
         }
@@ -794,7 +809,7 @@ public class QuizService {
     /**
      * 任务信号只来自当前测验明确关联的任务，避免把无关任务完成情况混入知识点。
      */
-    private void recordAssociatedTaskMastery(QuizEntity quiz, Instant now) {
+    private void recordAssociatedTaskMastery(QuizEntity quiz, QuizAttemptEntity attempt, Instant now) {
         if (quiz.getTaskId() == null) {
             return;
         }
@@ -808,23 +823,22 @@ public class QuizService {
                             .map(QuestionEntity::getKnowledgePoint)
                             .distinct()
                             .forEach(point -> recordTaskMastery(
-                                    quiz.getOwnerId(), point, taskScore, task.getId(), now
+                                    attempt, point, taskScore, task.getId(), now
                             ));
                 });
     }
 
     private void recordTaskMastery(
-            String ownerId,
+            QuizAttemptEntity attempt,
             String knowledgePoint,
             double score,
             String taskId,
             Instant now
     ) {
-        MasteryEntity mastery = masteryRepository
-                .findByOwnerIdAndKnowledgePoint(ownerId, knowledgePoint)
-                .orElseGet(() -> new MasteryEntity(
-                        UUID.randomUUID().toString(), ownerId, knowledgePoint, 0, now
-                ));
+        String ownerId = attempt.getOwnerId();
+        var scope = spaceResolver.resolveAttemptScope(ownerId, attempt.getSpaceId());
+        MasteryEntity mastery = findMastery(ownerId, scope, knowledgePoint)
+                .orElseGet(() -> newMastery(ownerId, scope.spaceId(), knowledgePoint, 0, now));
         mastery.recordTask(score, now);
         masteryRepository.save(mastery);
         masteryEvidenceRepository.save(new MasteryEvidenceEntity(
@@ -834,24 +848,18 @@ public class QuizService {
     }
 
     private void recordMastery(
-            String ownerId,
+            QuizAttemptEntity attempt,
             String knowledgePoint,
             double score,
             double evidenceWeight,
             String sourceReference,
             Instant now
     ) {
-        var existing = masteryRepository.findByOwnerIdAndKnowledgePoint(
-                ownerId, knowledgePoint
-        );
+        String ownerId = attempt.getOwnerId();
+        var scope = spaceResolver.resolveAttemptScope(ownerId, attempt.getSpaceId());
+        var existing = findMastery(ownerId, scope, knowledgePoint);
         MasteryEntity mastery = existing
-                .orElseGet(() -> new MasteryEntity(
-                        UUID.randomUUID().toString(),
-                        ownerId,
-                        knowledgePoint,
-                        score,
-                        now
-                ));
+                .orElseGet(() -> newMastery(ownerId, scope.spaceId(), knowledgePoint, score, now));
         if (existing.isPresent()) {
             mastery.recordQuiz(score, evidenceWeight, now);
         }
@@ -860,6 +868,19 @@ public class QuizService {
                 UUID.randomUUID().toString(), ownerId, knowledgePoint,
                 MasteryEvidenceType.QUIZ, score, evidenceWeight, sourceReference, now
         ));
+    }
+
+    private Optional<MasteryEntity> findMastery(
+            String ownerId, LearningSpaceScopeResolver.Scope scope, String knowledgePoint
+    ) {
+        return masteryRepository.findOne(scope.<MasteryEntity>ownedBy(ownerId)
+                .and((root, query, cb) -> cb.equal(root.get("knowledgePoint"), knowledgePoint)));
+    }
+
+    private MasteryEntity newMastery(String ownerId, String spaceId, String knowledgePoint, double score, Instant now) {
+        MasteryEntity mastery = new MasteryEntity(UUID.randomUUID().toString(), ownerId, knowledgePoint, score, now);
+        mastery.assignSpace(spaceId);
+        return mastery;
     }
 
     public record QuizBundle(QuizEntity quiz, List<QuestionEntity> questions) {

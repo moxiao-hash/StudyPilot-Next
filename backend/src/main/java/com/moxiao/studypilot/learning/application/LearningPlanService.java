@@ -6,7 +6,9 @@ import com.moxiao.studypilot.learning.infrastructure.LearningPlanEntity;
 import com.moxiao.studypilot.learning.infrastructure.LearningPlanJpaRepository;
 import com.moxiao.studypilot.learning.infrastructure.LearningPlanVersionEntity;
 import com.moxiao.studypilot.learning.infrastructure.LearningPlanVersionJpaRepository;
+import com.moxiao.studypilot.learningspace.LearningSpaceScopeResolver;
 import com.moxiao.studypilot.shared.error.ResourceNotFoundException;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -22,11 +24,15 @@ public class LearningPlanService {
     private final LearningPlanJpaRepository planRepository;
     private final LearningPlanVersionJpaRepository versionRepository;
 
+    private final LearningSpaceScopeResolver spaceResolver;
+
     public LearningPlanService(
             LearningGoalRepository goalRepository,
             LearningPlanJpaRepository planRepository,
-            LearningPlanVersionJpaRepository versionRepository
+            LearningPlanVersionJpaRepository versionRepository,
+            LearningSpaceScopeResolver spaceResolver
     ) {
+        this.spaceResolver = spaceResolver;
         this.goalRepository = goalRepository;
         this.planRepository = planRepository;
         this.versionRepository = versionRepository;
@@ -55,7 +61,7 @@ public class LearningPlanService {
             throw new ResourceNotFoundException("学习目标不存在");
         }
         Instant now = Instant.now();
-        LearningPlanEntity plan = planRepository.save(new LearningPlanEntity(
+        LearningPlanEntity plan = new LearningPlanEntity(
                 UUID.randomUUID().toString(),
                 ownerId,
                 request.goalId(),
@@ -64,7 +70,9 @@ public class LearningPlanService {
                 request.endDate(),
                 generationIdempotencyKey,
                 now
-        ));
+        );
+        plan.assignSpace(spaceResolver.resolveActiveSpaceId(ownerId));
+        plan = planRepository.save(plan);
         saveVersion(plan, "创建计划草案", now);
         return plan;
     }
@@ -84,7 +92,13 @@ public class LearningPlanService {
 
     @Transactional(readOnly = true)
     public List<LearningPlanEntity> list(String ownerId) {
-        return planRepository.findAllByOwnerIdOrderByCreatedAtDesc(ownerId);
+        return list(ownerId, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<LearningPlanEntity> list(String ownerId, String spaceId) {
+        return planRepository.findAll(spaceResolver.resolveListScope(ownerId, spaceId).ownedBy(ownerId),
+                Sort.by(Sort.Direction.DESC, "createdAt"));
     }
 
     @Transactional(readOnly = true)

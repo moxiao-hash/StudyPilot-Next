@@ -4,11 +4,14 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
 
 import java.time.Instant;
 
 @Entity
-@Table(name = "mastery_records")
+@Table(name = "mastery_records", uniqueConstraints = @UniqueConstraint(
+        name = "uk_mastery_owner_space_point", columnNames = {"owner_id", "space_key", "knowledge_point"}
+))
 public class MasteryEntity {
 
     @Id
@@ -16,6 +19,13 @@ public class MasteryEntity {
 
     @Column(name = "owner_id", nullable = false)
     private String ownerId;
+
+    @Column(name = "space_id", length = 36, updatable = false)
+    private String spaceId;
+
+    @Column(name = "space_key", insertable = false, updatable = false,
+            columnDefinition = "VARCHAR(36) GENERATED ALWAYS AS (COALESCE(space_id, ''))")
+    private String spaceKey;
 
     @Column(name = "knowledge_point", nullable = false, length = 180)
     private String knowledgePoint;
@@ -87,6 +97,10 @@ public class MasteryEntity {
         score = com.moxiao.studypilot.assessment.application.MasteryCalculator
                 .combined(quizScore, taskScore, selfAssessmentScore);
         updatedAt = now;
+    }
+
+    public void assignSpace(String spaceId) {
+        this.spaceId = spaceId;
     }
 
     public String getKnowledgePoint() {

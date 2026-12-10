@@ -10,8 +10,11 @@ import com.moxiao.studypilot.learning.infrastructure.LearningTaskEntity;
 import com.moxiao.studypilot.learning.infrastructure.LearningTaskJpaRepository;
 import com.moxiao.studypilot.learning.infrastructure.TaskChangeEntity;
 import com.moxiao.studypilot.learning.infrastructure.TaskChangeJpaRepository;
+import com.moxiao.studypilot.learningspace.LearningSpaceScopeResolver;
 import com.moxiao.studypilot.shared.error.ConflictException;
 import com.moxiao.studypilot.shared.error.ResourceNotFoundException;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -28,11 +31,15 @@ public class LearningTaskService {
     private final LearningTaskJpaRepository taskRepository;
     private final TaskChangeJpaRepository changeRepository;
 
+    private final LearningSpaceScopeResolver spaceResolver;
+
     public LearningTaskService(
             LearningPlanService planService,
             LearningTaskJpaRepository taskRepository,
-            TaskChangeJpaRepository changeRepository
+            TaskChangeJpaRepository changeRepository,
+            LearningSpaceScopeResolver spaceResolver
     ) {
+        this.spaceResolver = spaceResolver;
         this.planService = planService;
         this.taskRepository = taskRepository;
         this.changeRepository = changeRepository;
@@ -49,7 +56,7 @@ public class LearningTaskService {
             throw new ConflictException("计划确认后才能创建正式任务");
         }
         Instant now = Instant.now();
-        return taskRepository.save(new LearningTaskEntity(
+        LearningTaskEntity task = new LearningTaskEntity(
                 UUID.randomUUID().toString(),
                 ownerId,
                 planId,
@@ -57,7 +64,9 @@ public class LearningTaskService {
                 request.scheduledDate(),
                 request.estimatedMinutes(),
                 now
-        ));
+        );
+        task.assignSpace(spaceResolver.resolveActiveSpaceId(ownerId));
+        return taskRepository.save(task);
     }
 
     @Transactional
@@ -149,10 +158,16 @@ public class LearningTaskService {
 
     @Transactional(readOnly = true)
     public List<LearningTaskEntity> list(String ownerId, LocalDate date) {
-        if (date == null) {
-            return taskRepository.findAllByOwnerIdOrderByScheduledDateAscCreatedAtAsc(ownerId);
+        return list(ownerId, date, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<LearningTaskEntity> list(String ownerId, LocalDate date, String spaceId) {
+        Specification<LearningTaskEntity> scope = spaceResolver.resolveListScope(ownerId, spaceId).ownedBy(ownerId);
+        if (date != null) {
+            scope = scope.and((root, query, cb) -> cb.equal(root.get("scheduledDate"), date));
         }
-        return taskRepository.findAllByOwnerIdAndScheduledDateOrderByCreatedAt(ownerId, date);
+        return taskRepository.findAll(scope, Sort.by("scheduledDate", "createdAt"));
     }
 
     @Transactional(readOnly = true)

@@ -21,6 +21,9 @@ public class LearningPlanEntity {
     @Column(name = "owner_id", nullable = false)
     private String ownerId;
 
+    @Column(name = "space_id", length = 36, updatable = false)
+    private String spaceId;
+
     @Column(name = "goal_id", nullable = false)
     private String goalId;
 
@@ -130,6 +133,10 @@ public class LearningPlanEntity {
         }
         this.version++;
         this.updatedAt = now;
+    }
+
+    public void assignSpace(String spaceId) {
+        this.spaceId = spaceId;
     }
 
     public String getId() {

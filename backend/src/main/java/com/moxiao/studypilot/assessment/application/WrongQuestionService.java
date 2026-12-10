@@ -20,6 +20,8 @@ import com.moxiao.studypilot.assessment.infrastructure.WrongQuestionReviewEntity
 import com.moxiao.studypilot.assessment.infrastructure.WrongQuestionReviewItemEntity;
 import com.moxiao.studypilot.assessment.infrastructure.WrongQuestionReviewItemJpaRepository;
 import com.moxiao.studypilot.assessment.infrastructure.WrongQuestionReviewJpaRepository;
+import com.moxiao.studypilot.learningspace.LearningSpaceScopeResolver;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
@@ -41,6 +43,8 @@ public class WrongQuestionService {
     private final WrongQuestionReviewItemJpaRepository reviewItemRepository;
     private final WrongQuestionChapterResolver chapterResolver;
 
+    private final LearningSpaceScopeResolver spaceResolver;
+
     public WrongQuestionService(
             WrongQuestionEntryJpaRepository entryRepository,
             WrongQuestionEventJpaRepository eventRepository,
@@ -48,8 +52,10 @@ public class WrongQuestionService {
             ObjectMapper objectMapper,
             WrongQuestionReviewJpaRepository reviewRepository,
             WrongQuestionReviewItemJpaRepository reviewItemRepository,
-            WrongQuestionChapterResolver chapterResolver
+            WrongQuestionChapterResolver chapterResolver,
+            LearningSpaceScopeResolver spaceResolver
     ) {
+        this.spaceResolver = spaceResolver;
         this.entryRepository = entryRepository;
         this.eventRepository = eventRepository;
         this.questionRepository = questionRepository;
@@ -70,6 +76,8 @@ public class WrongQuestionService {
     ) {
         WrongQuestionReviewEntity review = reviewRepository.findByQuizId(quiz.getId()).orElse(null);
         boolean reviewAttempt = redo || review != null;
+        var scope = spaceResolver.resolveAttemptScope(attempt.getOwnerId(), attempt.getSpaceId());
+        Specification<WrongQuestionEntryEntity> owned = scope.ownedBy(attempt.getOwnerId());
         int clearedCount = 0;
         for (int index = 0; index < questions.size(); index++) {
             QuestionEntity question = questions.get(index);
@@ -82,8 +90,8 @@ public class WrongQuestionService {
             WrongQuestionReviewItemEntity reviewItem = reviewItemRepository
                     .findByReviewQuestionId(question.getId()).orElse(null);
             WrongQuestionEntryEntity entry = reviewItem == null
-                    ? entryRepository.findByOwnerIdAndSourceQuestionId(
-                    attempt.getOwnerId(), question.getId()).orElse(null)
+                    ? entryRepository.findOne(owned.and((root, query, cb) ->
+                    cb.equal(root.get("sourceQuestionId"), question.getId()))).orElse(null)
                     : entryRepository.findById(reviewItem.getEntryId()).orElseThrow();
             String answerJson = objectMapper.writeValueAsString(new StoredAnswer(
                     result.selectedAnswers(), result.codeAnswer()));
@@ -95,6 +103,7 @@ public class WrongQuestionService {
                 entry = new WrongQuestionEntryEntity(
                         UUID.randomUUID().toString(), attempt.getOwnerId(), question.getId(),
                         quiz.getId(), chapter.key(), chapter.title(), answerJson, now);
+                entry.assignSpace(scope.spaceId());
             } else if (result.correct()) {
                 entry.recordCorrect(reviewAttempt, now);
                 clearedCount++;
@@ -143,16 +152,26 @@ public class WrongQuestionService {
     public WrongQuestionPageResponse list(
             String ownerId, WrongQuestionStatus status, String chapterKey, int page, int size
     ) {
+        return list(ownerId, status, chapterKey, page, size, null);
+    }
+
+    @Transactional(readOnly = true)
+    public WrongQuestionPageResponse list(
+            String ownerId, WrongQuestionStatus status, String chapterKey, int page, int size, String spaceId
+    ) {
         if (page < 0 || size < 1 || size > 50) {
             throw new IllegalArgumentException("分页参数不合法");
         }
-        List<WrongQuestionEntryEntity> matching = entryRepository
-                .findAllByOwnerIdAndStatus(ownerId, status).stream()
-                .filter(entry -> chapterKey == null || chapterKey.equals(entry.getChapterKey()))
+        Specification<WrongQuestionEntryEntity> scope = spaceResolver.resolveListScope(ownerId, spaceId).ownedBy(ownerId);
+        scope = scope.and((root, query, cb) -> cb.equal(root.get("status"), status));
+        if (chapterKey != null) {
+            scope = scope.and((root, query, cb) -> cb.equal(root.get("chapterKey"), chapterKey));
+        }
+        List<WrongQuestionEntryEntity> matching = entryRepository.findAll(scope).stream()
                 .sorted(Comparator.comparingInt(WrongQuestionEntryEntity::getWrongCount).reversed()
                         .thenComparing(WrongQuestionEntryEntity::getLastWrongAt))
                 .toList();
-        int from = Math.min(page * size, matching.size());
+        int from = (int) Math.min((long) page * size, matching.size());
         int to = Math.min(from + size, matching.size());
         List<WrongQuestionResponse> items = matching.subList(from, to).stream()
                 .map(this::toResponse)

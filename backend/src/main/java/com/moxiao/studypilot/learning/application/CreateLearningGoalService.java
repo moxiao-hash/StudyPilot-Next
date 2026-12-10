@@ -29,7 +29,11 @@ public class CreateLearningGoalService {
     }
 
     public List<LearningGoal> list(String ownerId) {
-        return learningGoalRepository.findAllByOwnerId(ownerId);
+        return list(ownerId, null);
+    }
+
+    public List<LearningGoal> list(String ownerId, String spaceId) {
+        return learningGoalRepository.findAllByOwnerId(ownerId, spaceId);
     }
 
     public LearningGoal get(String ownerId, String goalId) {

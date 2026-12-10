@@ -33,5 +33,9 @@ public interface LearningSpaceJpaRepository extends JpaRepository<LearningSpaceE
             @Param("activeSlot") String activeSlot
     );
 
+    Optional<LearningSpaceEntity> findFirstByOwnerIdAndSpaceTypeOrderByCreatedAtAscIdAsc(
+            String ownerId, LearningSpaceType type
+    );
+
     long countByOwnerId(String ownerId);
 }

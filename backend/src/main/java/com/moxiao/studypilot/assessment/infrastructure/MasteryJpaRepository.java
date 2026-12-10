@@ -1,13 +1,12 @@
 package com.moxiao.studypilot.assessment.infrastructure;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 
 import java.util.List;
-import java.util.Optional;
 
-public interface MasteryJpaRepository extends JpaRepository<MasteryEntity, String> {
-
-    Optional<MasteryEntity> findByOwnerIdAndKnowledgePoint(String ownerId, String knowledgePoint);
+public interface MasteryJpaRepository extends JpaRepository<MasteryEntity, String>,
+        JpaSpecificationExecutor<MasteryEntity> {
 
     List<MasteryEntity> findAllByOwnerIdOrderByScoreAsc(String ownerId);
 

@@ -1,6 +1,7 @@
 package com.moxiao.studypilot.learning.infrastructure;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import com.moxiao.studypilot.learning.domain.LearningTaskStatus;
 
 import java.time.LocalDate;
@@ -8,14 +9,10 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Collection;
 
-public interface LearningTaskJpaRepository extends JpaRepository<LearningTaskEntity, String> {
+public interface LearningTaskJpaRepository extends JpaRepository<LearningTaskEntity, String>,
+        JpaSpecificationExecutor<LearningTaskEntity> {
 
     Optional<LearningTaskEntity> findByIdAndOwnerId(String id, String ownerId);
-
-    List<LearningTaskEntity> findAllByOwnerIdAndScheduledDateOrderByCreatedAt(
-            String ownerId,
-            LocalDate scheduledDate
-    );
 
     List<LearningTaskEntity> findAllByOwnerIdOrderByScheduledDateAscCreatedAtAsc(String ownerId);
 
