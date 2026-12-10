@@ -164,6 +164,17 @@ public class MaterialService {
     public MaterialEntity createWeb(String ownerId, CreateWebMaterialRequest request) {
         String spaceId = resolveSpaceId(ownerId, request.spaceId());
         String url = validatePublicUrl(request.url());
+        return queueWebMaterial(ownerId, spaceId, request, url);
+    }
+
+    @Transactional
+    public MaterialEntity importDiscoveredWeb(String ownerId, CreateWebMaterialRequest request) {
+        String spaceId = resolveSpaceId(ownerId, request.spaceId());
+        // The material worker resolves and fetches this URL through SafeWebFetcher.
+        return queueWebMaterial(ownerId, spaceId, request, parseWebUrl(request.url()).toString());
+    }
+
+    private MaterialEntity queueWebMaterial(String ownerId, String spaceId, CreateWebMaterialRequest request, String url) {
         MaterialEntity material = new MaterialEntity(
                 UUID.randomUUID().toString(),
                 ownerId,
@@ -315,12 +326,17 @@ public class MaterialService {
         };
     }
 
+    private static URI parseWebUrl(String rawUrl) {
+        URI uri = URI.create(rawUrl.trim());
+        if (!Set.of("http", "https").contains(uri.getScheme()) || uri.getHost() == null) {
+            throw new IllegalArgumentException("网页地址必须是有效的 HTTP 或 HTTPS URL");
+        }
+        return uri;
+    }
+
     private String validatePublicUrl(String rawUrl) {
+        URI uri = parseWebUrl(rawUrl);
         try {
-            URI uri = URI.create(rawUrl.trim());
-            if (!Set.of("http", "https").contains(uri.getScheme()) || uri.getHost() == null) {
-                throw new IllegalArgumentException("网页地址必须是有效的 HTTP 或 HTTPS URL");
-            }
             for (InetAddress address : InetAddress.getAllByName(uri.getHost())) {
                 if (address.isAnyLocalAddress()
                         || address.isLoopbackAddress()

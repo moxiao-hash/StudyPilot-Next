@@ -189,7 +189,7 @@ public class RoadmapEnrollmentService {
             int templateVersion
     ) {
         beforeInsert.run();
-        RoadmapTemplateEntity template = publishedTemplate(roadmapCode, templateVersion);
+        RoadmapTemplateEntity template = publishedTemplate(ownerId, roadmapCode, templateVersion);
         var sameTemplate = userRoadmapRepository.findByOwnerIdAndTemplateId(ownerId, template.getId());
         if (sameTemplate.isPresent() && sameTemplate.get().getStatus() == UserRoadmapStatus.ACTIVE) {
             return RoadmapEnrollmentResponse.from(sameTemplate.get(), template);
@@ -242,7 +242,7 @@ public class RoadmapEnrollmentService {
             ConcurrentEnrollmentInsertException collision
     ) {
         RoadmapEnrollmentResponse recovered = enrollmentTransactionTemplate.execute(status -> {
-            RoadmapTemplateEntity template = publishedTemplate(roadmapCode, templateVersion);
+            RoadmapTemplateEntity template = publishedTemplate(ownerId, roadmapCode, templateVersion);
             UserRoadmapEntity current = userRoadmapRepository
                     .findByOwnerIdAndActiveSlot(ownerId, CURRENT)
                     .orElse(null);
@@ -261,9 +261,10 @@ public class RoadmapEnrollmentService {
         throw collision.integrityViolation();
     }
 
-    private RoadmapTemplateEntity publishedTemplate(String roadmapCode, int templateVersion) {
+    private RoadmapTemplateEntity publishedTemplate(String ownerId, String roadmapCode, int templateVersion) {
         return templateRepository.findByRoadmapCodeAndTemplateVersionAndPublicationStatus(
                         roadmapCode, templateVersion, RoadmapPublicationStatus.PUBLISHED)
+                .filter(template -> template.getOwnerId() == null || ownerId.equals(template.getOwnerId()))
                 .orElseThrow(() -> new ResourceNotFoundException("路线版本不存在"));
     }
 

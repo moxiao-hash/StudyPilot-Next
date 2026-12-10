@@ -39,7 +39,8 @@ class HarnessCapabilityDescriptorExportTest {
         Map<String, String> verifiedBindings = extractVerifiedHandlerBindingsFromSource();
         assertEquals(50, verifiedBindings.size(), "必须能从 Java 源码配置完整提取 50 个工具的真实 Handler 绑定");
 
-        Path targetDir = Paths.get("../contracts/agent-capabilities/generated").toAbsolutePath().normalize();
+        Path targetDir = Paths.get(System.getProperty("studypilot.test.capability-export-dir",
+                "../contracts/agent-capabilities/generated")).toAbsolutePath().normalize();
         Files.createDirectories(targetDir);
 
         // 导出真值绑定字典 tool-bindings.json

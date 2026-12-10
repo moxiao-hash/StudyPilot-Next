@@ -214,6 +214,22 @@ public class LearningSpaceService {
         return LearningSpaceResponse.from(space);
     }
 
+    public void attachImportedRoadmap(LearningSpaceEntity target, UserRoadmapEntity roadmap, Instant now) {
+        if (target.getSpaceType() != LearningSpaceType.CUSTOM || target.isArchived()) {
+            throw new ConflictException("只能将导入课程绑定到未归档的自定义空间");
+        }
+        roadmap.assignToSpace(target.getId());
+        if (target.isActive()) {
+            deactivateCurrentSpaceAndRoadmap(target.getOwnerId(), roadmap.getId(), now);
+            target.activate(now);
+        } else {
+            roadmap.archive(now);
+        }
+        userRoadmapRepository.saveAndFlush(roadmap);
+        target.linkRoadmap(roadmap.getTemplateId(), roadmap.getId());
+        spaceRepository.saveAndFlush(target);
+    }
+
     public LearningSpaceResponse activate(String ownerId, String spaceId) {
         LearningSpaceEntity target = findOwnedForUpdate(ownerId, spaceId);
         if (target.isArchived()) {
