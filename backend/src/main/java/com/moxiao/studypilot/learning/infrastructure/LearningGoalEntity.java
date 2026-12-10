@@ -21,6 +21,9 @@ public class LearningGoalEntity {
     @Column(name = "owner_id", nullable = false)
     private String ownerId;
 
+    @Column(name = "space_id", length = 36, updatable = false)
+    private String spaceId;
+
     @Column(nullable = false, length = 100)
     private String title;
 
@@ -61,6 +64,17 @@ public class LearningGoalEntity {
         this.status = status;
         this.createdAt = createdAt;
         this.updatedAt = updatedAt;
+    }
+
+    public void update(String title, LocalDate targetDate, int weeklyStudyHours, Instant now) {
+        this.title = title;
+        this.targetDate = targetDate;
+        this.weeklyStudyHours = weeklyStudyHours;
+        this.updatedAt = now;
+    }
+
+    public void assignSpace(String spaceId) {
+        this.spaceId = spaceId;
     }
 
     public String getId() {

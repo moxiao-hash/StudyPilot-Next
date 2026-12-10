@@ -7,7 +7,7 @@ public interface LearningGoalRepository {
 
     LearningGoal save(String ownerId, LearningGoal goal);
 
-    List<LearningGoal> findAllByOwnerId(String ownerId);
+    List<LearningGoal> findAllByOwnerId(String ownerId, String spaceId);
 
     boolean existsByIdAndOwnerId(String id, String ownerId);
 

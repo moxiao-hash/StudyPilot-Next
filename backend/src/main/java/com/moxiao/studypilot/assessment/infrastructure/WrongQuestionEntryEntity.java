@@ -13,13 +13,19 @@ import java.time.Instant;
 
 @Entity
 @Table(name = "wrong_question_entries", uniqueConstraints = @UniqueConstraint(
-        name = "uk_wrong_question_owner_source", columnNames = {"owner_id", "source_question_id"}
+        name = "uk_wrong_question_owner_space_source", columnNames = {"owner_id", "space_key", "source_question_id"}
 ))
 public class WrongQuestionEntryEntity {
     @Id
     private String id;
     @Column(name = "owner_id", nullable = false, length = 36)
     private String ownerId;
+    @Column(name = "space_id", length = 36, updatable = false)
+    private String spaceId;
+
+    @Column(name = "space_key", insertable = false, updatable = false,
+            columnDefinition = "VARCHAR(36) GENERATED ALWAYS AS (COALESCE(space_id, ''))")
+    private String spaceKey;
     @Column(name = "source_question_id", nullable = false, length = 36)
     private String sourceQuestionId;
     @Column(name = "source_quiz_id", nullable = false, length = 36)
@@ -83,6 +89,10 @@ public class WrongQuestionEntryEntity {
         if (redo) redoCount++;
         masteredAt = now;
         updatedAt = now;
+    }
+
+    public void assignSpace(String spaceId) {
+        this.spaceId = spaceId;
     }
 
     public String getId() { return id; }

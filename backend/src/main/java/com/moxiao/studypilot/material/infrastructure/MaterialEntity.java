@@ -30,6 +30,9 @@ public class MaterialEntity {
     @Column(name = "owner_id", nullable = false)
     private String ownerId;
 
+    @Column(name = "space_id", length = 36)
+    private String spaceId;
+
     @Column(nullable = false, length = 180)
     private String title;
 
@@ -217,6 +220,14 @@ public class MaterialEntity {
 
     public String getOwnerId() {
         return ownerId;
+    }
+
+    public String getSpaceId() {
+        return spaceId;
+    }
+
+    public void setSpaceId(String spaceId) {
+        this.spaceId = spaceId;
     }
 
     public String getTitle() {

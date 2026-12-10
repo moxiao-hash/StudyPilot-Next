@@ -267,34 +267,36 @@ public class AgentWriteToolConfiguration {
     AgentToolHandler textMaterialImportWriteTool(
             ObjectMapper mapper, MaterialService service, AgentToolRequestValidator validator
     ) {
+        ObjectMapper output = AgentMaterialOutput.withoutSpaceId(mapper);
         return write(mapper, "materials.text.import", "MATERIAL",
                 AgentToolRiskLevel.LOW, "MATERIAL_PROCESSING", ExecutionType.MATERIAL_PROCESSING,
                 Map.of("title", "string", "content", "string", "category", "string",
                         "privacyLevel", "string"),
                 Set.of("title", "content", "category", "privacyLevel"),
                 arguments -> "导入文本学习资料《" + text(arguments, "title") + "》",
-                (context, arguments) -> MaterialResponse.from(service.createText(
+                (context, arguments) -> output.valueToTree(MaterialResponse.from(service.createText(
                         context.ownerId(), validator.requireValid(new CreateTextMaterialRequest(
                                 text(arguments, "title"), text(arguments, "content"),
                                 MaterialCategory.valueOf(text(arguments, "category")),
-                                PrivacyLevel.valueOf(text(arguments, "privacyLevel")))))));
+                                PrivacyLevel.valueOf(text(arguments, "privacyLevel"))))))));
     }
 
     @Bean
     AgentToolHandler webMaterialImportWriteTool(
             ObjectMapper mapper, MaterialService service, AgentToolRequestValidator validator
     ) {
+        ObjectMapper output = AgentMaterialOutput.withoutSpaceId(mapper);
         return write(mapper, "materials.web.import", "MATERIAL",
                 AgentToolRiskLevel.LOW, "MATERIAL_PROCESSING", ExecutionType.MATERIAL_PROCESSING,
                 Map.of("title", "string", "sourceUrl", "string", "category", "string",
                         "privacyLevel", "string"),
                 Set.of("title", "sourceUrl", "category", "privacyLevel"),
                 arguments -> "导入网页学习资料《" + text(arguments, "title") + "》",
-                (context, arguments) -> MaterialResponse.from(service.createWeb(
+                (context, arguments) -> output.valueToTree(MaterialResponse.from(service.createWeb(
                         context.ownerId(), validator.requireValid(new CreateWebMaterialRequest(
                                 text(arguments, "title"), text(arguments, "sourceUrl"),
                                 MaterialCategory.valueOf(text(arguments, "category")),
-                                PrivacyLevel.valueOf(text(arguments, "privacyLevel")))))));
+                                PrivacyLevel.valueOf(text(arguments, "privacyLevel"))))))));
     }
 
 

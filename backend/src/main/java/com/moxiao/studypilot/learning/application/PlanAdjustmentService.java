@@ -27,6 +27,7 @@ import com.moxiao.studypilot.learning.infrastructure.LearningTaskEntity;
 import com.moxiao.studypilot.learning.infrastructure.LearningTaskJpaRepository;
 import com.moxiao.studypilot.learning.infrastructure.PlanAdjustmentEntity;
 import com.moxiao.studypilot.learning.infrastructure.PlanAdjustmentJpaRepository;
+import com.moxiao.studypilot.learningspace.LearningSpaceScopeResolver;
 import com.moxiao.studypilot.notification.api.CreateNotificationRequest;
 import com.moxiao.studypilot.notification.application.NotificationService;
 import com.moxiao.studypilot.notification.domain.NotificationType;
@@ -64,6 +65,8 @@ public class PlanAdjustmentService {
     private final UserSettingsJpaRepository settingsRepository;
     private final ObjectMapper objectMapper;
 
+    private final LearningSpaceScopeResolver spaceResolver;
+
     public PlanAdjustmentService(
             PlanAdjustmentJpaRepository adjustmentRepository,
             LearningPlanJpaRepository planRepository,
@@ -75,7 +78,8 @@ public class PlanAdjustmentService {
             NotificationService notificationService,
             UserAccountJpaRepository userRepository,
             UserSettingsJpaRepository settingsRepository,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            LearningSpaceScopeResolver spaceResolver
     ) {
         this.adjustmentRepository = adjustmentRepository;
         this.planRepository = planRepository;
@@ -88,6 +92,7 @@ public class PlanAdjustmentService {
         this.userRepository = userRepository;
         this.settingsRepository = settingsRepository;
         this.objectMapper = objectMapper;
+        this.spaceResolver = spaceResolver;
     }
 
     @Transactional
@@ -388,6 +393,7 @@ public class PlanAdjustmentService {
                 null
         );
 
+        String spaceId = spaceResolver.resolveActiveSpaceId(adjustment.getOwnerId());
         for (CreatePlanAdjustmentRequest.Operation operation : operations) {
             switch (operation.type()) {
                 case RESCHEDULE_TASK ->
@@ -403,7 +409,7 @@ public class PlanAdjustmentService {
                             operation.firstEstimatedMinutes(),
                             now
                     );
-                    taskRepository.save(new LearningTaskEntity(
+                    saveNewTask(spaceId, new LearningTaskEntity(
                             UUID.randomUUID().toString(),
                             adjustment.getOwnerId(),
                             plan.getId(),
@@ -413,7 +419,7 @@ public class PlanAdjustmentService {
                             now
                     ));
                 }
-                case INSERT_REVIEW_TASK -> taskRepository.save(new LearningTaskEntity(
+                case INSERT_REVIEW_TASK -> saveNewTask(spaceId, new LearningTaskEntity(
                         UUID.randomUUID().toString(),
                         adjustment.getOwnerId(),
                         plan.getId(),
@@ -453,6 +459,11 @@ public class PlanAdjustmentService {
                 "学习计划已调整",
                 adjustment.getSummary()
         ));
+    }
+
+    private void saveNewTask(String spaceId, LearningTaskEntity task) {
+        task.assignSpace(spaceId);
+        taskRepository.save(task);
     }
 
     private void updateExecution(

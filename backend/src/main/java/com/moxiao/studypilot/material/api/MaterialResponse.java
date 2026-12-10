@@ -10,6 +10,7 @@ import java.util.List;
 
 public record MaterialResponse(
         String id,
+        String spaceId,
         String title,
         MaterialType materialType,
         MaterialCategory category,
@@ -26,9 +27,33 @@ public record MaterialResponse(
         String contentReference,
         String failureReason
 ) {
+    public MaterialResponse(
+            String id,
+            String title,
+            MaterialType materialType,
+            MaterialCategory category,
+            PrivacyLevel privacyLevel,
+            String sourceUrl,
+            String originalFilename,
+            String mediaType,
+            Long contentLength,
+            MaterialProcessingStatus processingStatus,
+            String summary,
+            List<String> tags,
+            List<String> knowledgePoints,
+            List<String> processingWarnings,
+            String contentReference,
+            String failureReason
+    ) {
+        this(id, null, title, materialType, category, privacyLevel, sourceUrl, originalFilename,
+                mediaType, contentLength, processingStatus, summary, tags, knowledgePoints,
+                processingWarnings, contentReference, failureReason);
+    }
+
     public static MaterialResponse from(MaterialEntity entity) {
         return new MaterialResponse(
                 entity.getId(),
+                entity.getSpaceId(),
                 entity.getTitle(),
                 entity.getMaterialType(),
                 entity.getCategory(),

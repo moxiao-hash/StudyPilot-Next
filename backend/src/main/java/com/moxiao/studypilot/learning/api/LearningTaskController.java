@@ -11,7 +11,6 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
@@ -20,7 +19,6 @@ import java.time.LocalDate;
 import java.util.List;
 
 @RestController
-@RequestMapping("/api/learning-tasks")
 public class LearningTaskController {
 
     private final LearningTaskService taskService;
@@ -29,18 +27,19 @@ public class LearningTaskController {
         this.taskService = taskService;
     }
 
-    @GetMapping
+    @GetMapping({"/api/tasks", "/api/learning-tasks"})
     public List<LearningTaskResponse> list(
             @AuthenticationPrincipal AuthenticatedUser user,
             @RequestParam(required = false)
-            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
+            @RequestParam(required = false) String spaceId
     ) {
-        return taskService.list(user.id(), date).stream()
+        return taskService.list(user.id(), date, spaceId).stream()
                 .map(LearningTaskResponse::from)
                 .toList();
     }
 
-    @PatchMapping("/{taskId}/status")
+    @PatchMapping("/api/learning-tasks/{taskId}/status")
     public LearningTaskResponse changeStatus(
             @AuthenticationPrincipal AuthenticatedUser user,
             @PathVariable String taskId,
@@ -49,7 +48,7 @@ public class LearningTaskController {
         return LearningTaskResponse.from(taskService.changeStatus(user.id(), taskId, request));
     }
 
-    @GetMapping("/{taskId}/history")
+    @GetMapping("/api/learning-tasks/{taskId}/history")
     public List<TaskChangeResponse> history(
             @AuthenticationPrincipal AuthenticatedUser user,
             @PathVariable String taskId
@@ -59,7 +58,7 @@ public class LearningTaskController {
                 .toList();
     }
 
-    @DeleteMapping("/{taskId}")
+    @DeleteMapping("/api/learning-tasks/{taskId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(
             @AuthenticationPrincipal AuthenticatedUser user,

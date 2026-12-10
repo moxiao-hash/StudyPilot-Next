@@ -12,6 +12,16 @@ public record CreateMaterialRequest(
         @NotNull MaterialType materialType,
         @NotNull MaterialCategory category,
         @NotNull PrivacyLevel privacyLevel,
-        @Size(max = 2048) String sourceUrl
+        @Size(max = 2048) String sourceUrl,
+        @Size(max = 36) String spaceId
 ) {
+    public CreateMaterialRequest(
+            String title,
+            MaterialType materialType,
+            MaterialCategory category,
+            PrivacyLevel privacyLevel,
+            String sourceUrl
+    ) {
+        this(title, materialType, category, privacyLevel, sourceUrl, null);
+    }
 }

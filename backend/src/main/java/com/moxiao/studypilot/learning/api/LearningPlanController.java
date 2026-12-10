@@ -11,14 +11,13 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 
 @RestController
-@RequestMapping("/api/learning-plans")
 public class LearningPlanController {
 
     private final LearningPlanService planService;
@@ -32,7 +31,7 @@ public class LearningPlanController {
         this.taskService = taskService;
     }
 
-    @PostMapping
+    @PostMapping("/api/learning-plans")
     @ResponseStatus(HttpStatus.CREATED)
     public LearningPlanResponse create(
             @AuthenticationPrincipal AuthenticatedUser user,
@@ -41,12 +40,15 @@ public class LearningPlanController {
         return LearningPlanResponse.from(planService.create(user.id(), request));
     }
 
-    @GetMapping
-    public List<LearningPlanResponse> list(@AuthenticationPrincipal AuthenticatedUser user) {
-        return planService.list(user.id()).stream().map(LearningPlanResponse::from).toList();
+    @GetMapping({"/api/plans", "/api/learning-plans"})
+    public List<LearningPlanResponse> list(
+            @AuthenticationPrincipal AuthenticatedUser user,
+            @RequestParam(required = false) String spaceId
+    ) {
+        return planService.list(user.id(), spaceId).stream().map(LearningPlanResponse::from).toList();
     }
 
-    @PostMapping("/{planId}/confirm")
+    @PostMapping("/api/learning-plans/{planId}/confirm")
     public LearningPlanResponse confirm(
             @AuthenticationPrincipal AuthenticatedUser user,
             @PathVariable String planId
@@ -54,7 +56,7 @@ public class LearningPlanController {
         return LearningPlanResponse.from(planService.confirm(user.id(), planId));
     }
 
-    @PostMapping("/{planId}/tasks")
+    @PostMapping("/api/learning-plans/{planId}/tasks")
     @ResponseStatus(HttpStatus.CREATED)
     public LearningTaskResponse createTask(
             @AuthenticationPrincipal AuthenticatedUser user,
@@ -64,7 +66,7 @@ public class LearningPlanController {
         return LearningTaskResponse.from(taskService.create(user.id(), planId, request));
     }
 
-    @GetMapping("/{planId}/versions")
+    @GetMapping("/api/learning-plans/{planId}/versions")
     public List<LearningPlanVersionResponse> versions(
             @AuthenticationPrincipal AuthenticatedUser user,
             @PathVariable String planId
@@ -74,7 +76,7 @@ public class LearningPlanController {
                 .toList();
     }
 
-    @DeleteMapping("/{planId}")
+    @DeleteMapping("/api/learning-plans/{planId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(
             @AuthenticationPrincipal AuthenticatedUser user,

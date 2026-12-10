@@ -24,6 +24,9 @@ public class QuizAttemptEntity {
     @Column(name = "owner_id", nullable = false)
     private String ownerId;
 
+    @Column(name = "space_id", length = 36, updatable = false)
+    private String spaceId;
+
     @Column(nullable = false)
     private double score;
 
@@ -99,6 +102,12 @@ public class QuizAttemptEntity {
 
     public String getId() {
         return id;
+    }
+
+    public String getSpaceId() { return spaceId; }
+
+    public void assignSpace(String spaceId) {
+        this.spaceId = spaceId;
     }
 
     public String getQuizId() { return quizId; }

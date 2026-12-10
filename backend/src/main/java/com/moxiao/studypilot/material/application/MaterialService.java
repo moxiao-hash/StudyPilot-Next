@@ -13,6 +13,9 @@ import com.moxiao.studypilot.material.infrastructure.MaterialChunkJpaRepository;
 import com.moxiao.studypilot.material.infrastructure.MaterialProcessingJobEntity;
 import com.moxiao.studypilot.material.infrastructure.MaterialProcessingJobJpaRepository;
 import com.moxiao.studypilot.material.infrastructure.LocalMaterialStorage;
+import com.moxiao.studypilot.learningspace.LearningSpaceEntity;
+import com.moxiao.studypilot.learningspace.LearningSpaceJpaRepository;
+import com.moxiao.studypilot.learningspace.LearningSpaceType;
 import com.moxiao.studypilot.shared.error.ResourceNotFoundException;
 import com.moxiao.studypilot.user.domain.PrivacyLevel;
 import org.springframework.core.io.Resource;
@@ -27,6 +30,7 @@ import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
@@ -38,22 +42,25 @@ public class MaterialService {
     private final MaterialProcessingJobJpaRepository jobRepository;
     private final LocalMaterialStorage storage;
     private final MaterialChunkJpaRepository chunkRepository;
+    private final LearningSpaceJpaRepository learningSpaceRepository;
 
     public MaterialService(
             MaterialJpaRepository repository,
             MaterialProcessingJobJpaRepository jobRepository,
             LocalMaterialStorage storage,
-            MaterialChunkJpaRepository chunkRepository
+            MaterialChunkJpaRepository chunkRepository,
+            LearningSpaceJpaRepository learningSpaceRepository
     ) {
         this.repository = repository;
         this.jobRepository = jobRepository;
         this.storage = storage;
         this.chunkRepository = chunkRepository;
+        this.learningSpaceRepository = learningSpaceRepository;
     }
 
     @Transactional
     public MaterialEntity create(String ownerId, CreateMaterialRequest request) {
-        MaterialEntity material = repository.save(new MaterialEntity(
+        MaterialEntity material = new MaterialEntity(
                 UUID.randomUUID().toString(),
                 ownerId,
                 request.title().trim(),
@@ -62,8 +69,9 @@ public class MaterialService {
                 request.privacyLevel(),
                 request.sourceUrl(),
                 Instant.now()
-        ));
-        return material;
+        );
+        material.setSpaceId(resolveSpaceId(ownerId, request.spaceId()));
+        return repository.save(material);
     }
 
     @Transactional
@@ -78,6 +86,7 @@ public class MaterialService {
                 null,
                 Instant.now()
         );
+        material.setSpaceId(resolveSpaceId(ownerId, request.spaceId()));
         byte[] bytes = request.content().getBytes(StandardCharsets.UTF_8);
         LocalMaterialStorage.StoredContent stored = storage.store(
                 ownerId,
@@ -104,11 +113,24 @@ public class MaterialService {
             PrivacyLevel privacyLevel,
             MultipartFile file
     ) {
+        return createFile(ownerId, title, category, privacyLevel, file, null);
+    }
+
+    @Transactional
+    public MaterialEntity createFile(
+            String ownerId,
+            String title,
+            MaterialCategory category,
+            PrivacyLevel privacyLevel,
+            MultipartFile file,
+            String spaceId
+    ) {
         if (title == null || title.isBlank() || title.length() > 180) {
             throw new IllegalArgumentException("资料标题不能为空且不能超过 180 个字符");
         }
         String filename = file.getOriginalFilename();
         MaterialType type = materialTypeFor(filename);
+        String targetSpaceId = resolveSpaceId(ownerId, spaceId);
         try {
             byte[] bytes = file.getBytes();
             LocalMaterialStorage.StoredContent stored = storage.store(ownerId, filename, bytes);
@@ -122,6 +144,7 @@ public class MaterialService {
                     null,
                     Instant.now()
             );
+            material.setSpaceId(targetSpaceId);
             material.attachStoredContent(
                     filename,
                     stored.key(),
@@ -139,8 +162,9 @@ public class MaterialService {
 
     @Transactional
     public MaterialEntity createWeb(String ownerId, CreateWebMaterialRequest request) {
+        String spaceId = resolveSpaceId(ownerId, request.spaceId());
         String url = validatePublicUrl(request.url());
-        MaterialEntity material = repository.save(new MaterialEntity(
+        MaterialEntity material = new MaterialEntity(
                 UUID.randomUUID().toString(),
                 ownerId,
                 request.title().trim(),
@@ -149,7 +173,9 @@ public class MaterialService {
                 request.privacyLevel(),
                 url,
                 Instant.now()
-        ));
+        );
+        material.setSpaceId(spaceId);
+        repository.save(material);
         createJob(material);
         return material;
     }
@@ -157,6 +183,44 @@ public class MaterialService {
     @Transactional(readOnly = true)
     public List<MaterialEntity> list(String ownerId) {
         return repository.findAllByOwnerIdOrderByCreatedAtDesc(ownerId);
+    }
+
+    @Transactional(readOnly = true)
+    public List<MaterialEntity> list(String ownerId, String spaceId) {
+        LearningSpaceEntity targetSpace;
+        if (spaceId != null && !spaceId.isBlank()) {
+            targetSpace = learningSpaceRepository.findByIdAndOwnerId(spaceId.trim(), ownerId).orElse(null);
+            if (targetSpace == null) {
+                return List.of();
+            }
+        } else {
+            targetSpace = resolveActiveSpace(ownerId).orElse(null);
+            if (targetSpace == null) {
+                return repository.findAllByOwnerIdOrderByCreatedAtDesc(ownerId);
+            }
+        }
+        String targetSpaceId = targetSpace.getId();
+        if (targetSpace.getSpaceType() == LearningSpaceType.BUILTIN_TEMPLATE) {
+            // 历史 space_id IS NULL 记录视为归属 BUILTIN_TEMPLATE 默认空间。
+            return repository.findAllByOwnerIdAndSpaceIdOrNullOrderByCreatedAtDesc(ownerId, targetSpaceId);
+        }
+        return repository.findAllByOwnerIdAndSpaceIdOrderByCreatedAtDesc(ownerId, targetSpaceId);
+    }
+
+    private Optional<LearningSpaceEntity> resolveActiveSpace(String ownerId) {
+        return learningSpaceRepository
+                .findByOwnerIdAndActiveSlot(ownerId, LearningSpaceEntity.CURRENT_ACTIVE_SLOT)
+                .filter(space -> !space.isArchived());
+    }
+
+    private String resolveSpaceId(String ownerId, String explicitSpaceId) {
+        if (explicitSpaceId != null && !explicitSpaceId.isBlank()) {
+            String spaceId = explicitSpaceId.trim();
+            learningSpaceRepository.findByIdAndOwnerId(spaceId, ownerId)
+                    .orElseThrow(() -> new ResourceNotFoundException("学习空间不存在"));
+            return spaceId;
+        }
+        return resolveActiveSpace(ownerId).map(LearningSpaceEntity::getId).orElse(null);
     }
 
     @Transactional(readOnly = true)

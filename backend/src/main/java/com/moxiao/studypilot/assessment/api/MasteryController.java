@@ -5,6 +5,7 @@ import com.moxiao.studypilot.auth.security.AuthenticatedUser;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -20,7 +21,10 @@ public class MasteryController {
     }
 
     @GetMapping
-    public List<MasteryResponse> list(@AuthenticationPrincipal AuthenticatedUser user) {
-        return service.listMastery(user.id()).stream().map(MasteryResponse::from).toList();
+    public List<MasteryResponse> list(
+            @AuthenticationPrincipal AuthenticatedUser user,
+            @RequestParam(required = false) String spaceId
+    ) {
+        return service.listMastery(user.id(), spaceId).stream().map(MasteryResponse::from).toList();
     }
 }
