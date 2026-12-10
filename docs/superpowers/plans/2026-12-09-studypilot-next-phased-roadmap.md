@@ -11,7 +11,7 @@
 ### 1.1 统筹与编码分离
 - **Antigravity**：担任统筹协调、契约冻结与独立验收人，不直接编写生产代码；负责拆包、派发、核对 `git diff` 与复跑全量测试。
 - **执行端调度**：默认优先调度 **Codex** 进行编码开发；当任务可拆分为独立部分（前后端、AI 服务、测试、专项排查）时，可并行调度 **DeepSeek Harness (DSH)、ZCode、MiniMax Code、WorkBuddy、Qoder、Kimi Code** 在各自独立 `.worktrees/` 与单文件 Owner 边界内推进。
-- **临时优先级窗口（2026-12-09 至 2026-12-15，共 6 天）**：下级编码 Agent 第一优先级临时调整为 **ZCode**（`provider: zcode`，`model: default`）；自 **2026-12-16** 起自动恢复 **Codex**（`provider: codex`，`model: group/openai`）为默认第一优先级。并行调度其他本机已安装 Agent 的规则继续有效。
+- **当前默认第一优先级（2026-12-10 确认恢复）**：恢复 **Codex**（`provider: codex`，`model: group/openai`）为默认第一优先级编码主力，取消原 6 天 ZCode 临时优先窗口；并行调度 ZCode / DSH / MiniMax / WorkBuddy / Qoder / Kimi Code 的规则继续有效。
 
 ### 1.2 本机并行运行隔离约定
 - **严禁触碰旧仓**：`/Users/moxiao/IdeaProjects/StudyPilot` 及其远端 `moxiao-hash/StudyPilot` 保持原样不动。
