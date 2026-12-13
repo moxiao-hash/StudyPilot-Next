@@ -46,7 +46,7 @@
         </div>
       </div>
       <nav class="nav">
-        <template v-for="group in navGroups" :key="group.title">
+        <template v-for="group in visibleNavGroups" :key="group.title">
           <div class="nav-group-title">{{ group.title }}</div>
           <RouterLink
             v-for="item in group.items"
@@ -177,11 +177,13 @@ import { computed, defineAsyncComponent, ref, watch, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useLearningSpacesStore } from '@/stores/learningSpaces'
+import { usePluginsStore } from '@/stores/plugins'
 
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 const spacesStore = useLearningSpacesStore()
+const pluginsStore = usePluginsStore()
 
 const showCreateDialog = ref(false)
 const creating = ref(false)
@@ -193,6 +195,7 @@ watch(
   ([restored, userId]) => {
     if (restored && userId) {
       void spacesStore.loadSpaces()
+      void pluginsStore.loadPlugins()
     }
   },
   { immediate: true },
@@ -293,6 +296,10 @@ const navGroups: Array<{ title: string; items: NavItem[] }> = [
     ],
   },
   {
+    title: '扩展',
+    items: [{ to: '/plugins', icon: '🧩', label: '插件中心', exact: true }],
+  },
+  {
     title: '系统监测',
     items: [
       { to: '/activity', icon: '🧾', label: '执行与审计' },
@@ -300,6 +307,16 @@ const navGroups: Array<{ title: string; items: NavItem[] }> = [
     ],
   },
 ]
+
+const visibleNavGroups = computed(() => {
+  const items = pluginsStore.enabledPlugins.map((plugin) => ({
+    to: router.resolve({ name: 'plugin-view', params: { pluginId: plugin.id } }).path,
+    icon: plugin.icon,
+    label: plugin.name,
+    exact: true,
+  }))
+  return items.length ? [...navGroups, { title: '我的插件', items }] : navGroups
+})
 
 function isActive(item: NavItem): boolean {
   if (item.exact) return route.path === item.to

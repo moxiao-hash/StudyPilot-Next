@@ -7,6 +7,13 @@ import { useAuthStore } from '@/stores/auth'
 import { useLearningSpacesStore } from '@/stores/learningSpaces'
 import { learningSpacesApi, type LearningSpace } from '@/services/current/learningSpaces'
 
+import { pluginsApi, type UserPlugin } from '@/services/current/plugins'
+import { usePluginsStore } from '@/stores/plugins'
+
+vi.mock('@/services/current/plugins', () => ({
+  pluginsApi: { list: vi.fn() },
+}))
+
 vi.mock('@/services/current/learningSpaces', () => ({
   learningSpacesApi: {
     listSpaces: vi.fn(),
@@ -61,7 +68,11 @@ async function mountShell() {
 
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: [{ path: '/', component: { template: '<div>home</div>' } }],
+    routes: [
+      { path: '/', component: { template: '<div>home</div>' } },
+      { path: '/plugins', name: 'plugins', component: { template: '<div />' } },
+      { path: '/plugins/:pluginId/view', name: 'plugin-view', component: { template: '<div />' } },
+    ],
   })
   await router.push('/')
   await router.isReady()
@@ -78,6 +89,7 @@ describe('AppShell learning-space switcher', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     document.body.innerHTML = ''
+    vi.mocked(pluginsApi.list).mockResolvedValue([])
     vi.mocked(learningSpacesApi.listSpaces).mockResolvedValue([javaSpace, rustSpace])
   })
 
@@ -174,4 +186,26 @@ describe('AppShell learning-space switcher', () => {
     )
     wrapper.unmount()
   })
+  it('links the plugin center and shows only enabled plugins in the sidebar', async () => {
+    const plugin: UserPlugin = {
+      id: 'cards', slug: 'vocab-flashcards', name: '艾宾浩斯单词闪卡', description: '闪卡',
+      version: '1.0.0', icon: '🃏', pluginType: 'FULLSTACK_SANDBOX', status: 'ENABLED',
+      createdAt: '', updatedAt: '',
+    }
+    vi.mocked(pluginsApi.list).mockResolvedValue([
+      plugin, { ...plugin, id: 'unapproved', name: '未审批插件', status: 'PENDING_APPROVAL' },
+    ])
+    const wrapper = await mountShell()
+    const sidebar = wrapper.get('nav')
+    expect(sidebar.text()).toContain('扩展')
+    expect(sidebar.get('[aria-label="插件中心"]').attributes('href')).toBe('/plugins')
+    expect(sidebar.text()).toContain('我的插件')
+    expect(sidebar.get('[aria-label="艾宾浩斯单词闪卡"]').attributes('href')).toBe('/plugins/cards/view')
+    expect(sidebar.text()).not.toContain('未审批插件')
+    await usePluginsStore().savePlugin(async () => ({ ...plugin, status: 'DISABLED' }))
+    await flushPromises()
+    expect(sidebar.text()).not.toContain('我的插件')
+    wrapper.unmount()
+  })
+
 })

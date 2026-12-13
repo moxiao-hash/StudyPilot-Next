@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>艾宾浩斯单词闪卡</title>
+  <style>
+    :root { font: 16px system-ui, sans-serif; color: #192820; background: #f2f6f2; }
+    body { max-width: 52rem; margin: 2rem auto; padding: 0 1rem; }
+    h1 { margin-bottom: .5rem; }
+    #stats { color: #435c50; }
+    form, li { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; }
+    form { margin: 1.5rem 0; }
+    label { display: grid; gap: .25rem; }
+    input, button { font: inherit; padding: .5rem .65rem; border: 1px solid #b5c6bc; border-radius: .4rem; }
+    button { cursor: pointer; background: white; color: inherit; }
+    button[type="submit"] { background: #1f634b; color: white; align-self: end; }
+    ul { list-style: none; padding: 0; }
+    li { justify-content: space-between; background: white; padding: 1rem; margin: .6rem 0; border-radius: .5rem; }
+    li p { flex: 1 1 12rem; overflow-wrap: anywhere; margin: 0; }
+    #message { color: #9a3028; }
+    #due-only { display: inline-block; }
+  </style>
+</head>
+<body>
+  <h1>艾宾浩斯单词闪卡</h1>
+  <p id="stats" aria-live="polite"></p>
+  <form id="new-card">
+    <label>单词 <input name="word" maxlength="120" required></label>
+    <label>释义 <input name="meaning" maxlength="500" required></label>
+    <button type="submit">添加闪卡</button>
+  </form>
+  <label id="due-only"><input id="due" type="checkbox"> 仅显示到期闪卡</label>
+  <p id="message" role="alert"></p>
+  <ul id="cards"></ul>
+  <script>
+    const form = document.querySelector('#new-card')
+    const due = document.querySelector('#due')
+    const message = document.querySelector('#message')
+    const list = document.querySelector('#cards')
+
+    async function invoke(method, path, payload) {
+      const result = await window.StudyPilotPlugin.invoke(method, path, payload)
+      if (result.status >= 400) throw new Error(result.body?.error || '操作失败')
+      return result.body
+    }
+
+    async function refresh() {
+      const [{ cards }, stats] = await Promise.all([
+        invoke('GET', '/cards', { due: due.checked }),
+        invoke('GET', '/stats'),
+      ])
+      document.querySelector('#stats').textContent =
+        `共 ${stats.total} 张 · 今日到期 ${stats.due} 张 · 已复习 ${stats.reviewed} 张`
+      list.replaceChildren()
+      if (!cards.length) {
+        const empty = document.createElement('li')
+        empty.textContent = due.checked ? '暂无到期闪卡' : '添加第一张闪卡开始学习'
+        list.append(empty)
+      }
+      for (const card of cards) {
+        const item = document.createElement('li')
+        const content = document.createElement('p')
+        content.textContent = `${card.word} · ${card.meaning} · 下次复习 ${card.dueDate}`
+        const review = document.createElement('button')
+        review.textContent = '已复习'
+        review.addEventListener('click', () => run(() => invoke('POST', '/cards/review', { id: card.id })))
+        const remove = document.createElement('button')
+        remove.textContent = '删除'
+        remove.addEventListener('click', () => run(() => invoke('DELETE', '/cards/delete', { id: card.id })))
+        item.append(content, review, remove)
+        list.append(item)
+      }
+    }
+
+    async function run(operation) {
+      message.textContent = ''
+      try {
+        if (operation) await operation()
+        await refresh()
+      } catch (error) {
+        message.textContent = error.message
+      }
+    }
+
+    form.addEventListener('submit', (event) => {
+      event.preventDefault()
+      const data = new FormData(form)
+      void run(async () => {
+        await invoke('POST', '/cards', { word: data.get('word'), meaning: data.get('meaning') })
+        form.reset()
+      })
+    })
+    due.addEventListener('change', () => run())
+    void run()
+  </script>
+</body>
+</html>

@@ -1,0 +1,29 @@
+{
+  "schemaVersion": "1.0",
+  "slug": "vocab-flashcards",
+  "name": "艾宾浩斯单词闪卡",
+  "version": "1.0.0",
+  "description": "记录单词与释义，按艾宾浩斯间隔复习到期闪卡。",
+  "icon": "🃏",
+  "pluginType": "FULLSTACK_SANDBOX",
+  "frontend": {
+    "mode": "IFRAME_BUNDLE",
+    "entry": "frontend/index.html"
+  },
+  "backend": {
+    "runtime": "python-sqlite",
+    "entry": "backend/handler.py",
+    "schema": "schema.sql",
+    "routes": [
+      {"method": "GET", "path": "/cards", "summary": "列出闪卡，可筛选到期卡片"},
+      {"method": "POST", "path": "/cards", "summary": "添加单词和释义"},
+      {"method": "POST", "path": "/cards/review", "summary": "记录复习并安排下次日期"},
+      {"method": "DELETE", "path": "/cards/delete", "summary": "删除闪卡"},
+      {"method": "GET", "path": "/stats", "summary": "读取闪卡与复习统计"}
+    ]
+  },
+  "permissions": {
+    "storage": "isolated-sqlite",
+    "network": "none"
+  }
+}

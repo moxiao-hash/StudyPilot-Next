@@ -18,19 +18,21 @@ import fixtures from './capability-consumer-fixtures.fixture.json';
 
 describe('StudyPilot H02 Capability Consumer Verification (ZCode Owner)', () => {
   describe('1. 路由与业务能力全量覆盖审计 (Route & Business Coverage)', () => {
-    it('前端路由表包含 34 个具名路由及管理后台入口', () => {
+    it('前端路由表包含 36 个具名路由及管理后台入口', () => {
       const namedRoutes = router
         .getRoutes()
         .map((r) => r.name)
         .filter((n): n is string => typeof n === 'string');
       const uniqueNames = new Set(namedRoutes);
-      expect(uniqueNames.size).toBe(34);
+      expect(uniqueNames.size).toBe(36);
 
       // Verify specific core routes exist
       expect(uniqueNames.has('login')).toBe(true);
       expect(uniqueNames.has('register')).toBe(true);
       expect(uniqueNames.has('roadmap')).toBe(true);
       expect(uniqueNames.has('dashboard')).toBe(true);
+      expect(uniqueNames.has('plugins')).toBe(true);
+      expect(uniqueNames.has('plugin-view')).toBe(true);
       expect(uniqueNames.has('quiz')).toBe(true);
       expect(uniqueNames.has('wrong-questions')).toBe(true);
       expect(uniqueNames.has('workspace-artifacts')).toBe(true);
