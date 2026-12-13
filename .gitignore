@@ -23,6 +23,8 @@ venv/
 **/data/qdrant/
 **/data/fastembed/
 **/data/agent-state.sqlite3*
+**/data/plugins/
+backend/data/
 
 # Local configuration and generated files
 .env
