@@ -39,7 +39,7 @@ describe('Remove legacy AI assistant entries and rename category to 系统监测
     })
 
     const groupTitles = wrapper.findAll('.nav-group-title').map((g) => g.text())
-    expect(groupTitles).toEqual(['总览', '学习', '系统监测'])
+    expect(groupTitles).toEqual(['总览', '学习', '扩展', '系统监测'])
     expect(groupTitles).not.toContain('AI 助手')
 
     const labels = wrapper.findAll('.sidebar a.nav-item').map((l) => l.text())

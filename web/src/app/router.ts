@@ -175,6 +175,18 @@ const router = createRouter({
           meta: { title: '通知' },
         },
         {
+          path: 'plugins',
+          name: 'plugins',
+          component: () => import('@/modules/plugins/PluginManagerView.vue'),
+          meta: { title: '插件中心' },
+        },
+        {
+          path: 'plugins/:pluginId/view',
+          name: 'plugin-view',
+          component: () => import('@/modules/plugins/PluginHostView.vue'),
+          meta: { title: '插件' },
+        },
+        {
           path: 'settings',
           name: 'settings',
           component: () => import('@/modules/settings/UnifiedSettingsView.vue'),
