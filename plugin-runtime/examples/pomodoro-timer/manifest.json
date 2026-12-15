@@ -1,0 +1,51 @@
+{
+  "schemaVersion": "1.0",
+  "slug": "pomodoro-timer",
+  "name": "番茄钟专注记录",
+  "icon": "⏱️",
+  "version": "1.0.0",
+  "description": "记录完成的专注时段，查看累计次数和专注分钟数。",
+  "pluginType": "FULLSTACK_SANDBOX",
+  "frontend": {
+    "mode": "IFRAME_BUNDLE",
+    "entry": "frontend/index.html"
+  },
+  "backend": {
+    "runtime": "python-sqlite",
+    "entry": "backend/handler.py",
+    "schema": "schema.sql",
+    "routes": [
+      {"method": "GET", "path": "/sessions", "summary": "列出最近完成的专注记录"},
+      {"method": "POST", "path": "/sessions", "summary": "记录一次完成的专注时段"},
+      {"method": "DELETE", "path": "/sessions/delete", "summary": "按 ID 删除专注记录"},
+      {"method": "GET", "path": "/stats", "summary": "读取累计专注次数和分钟数"}
+    ]
+  },
+  "permissions": {
+    "storage": "isolated-sqlite",
+    "network": "none"
+  },
+  "agentTools": [
+    {
+      "name": "pomodoro_log_session",
+      "description": "记录一次已完成的专注时段，填写主题、分钟数和可选备注。",
+      "route": {"method": "POST", "path": "/sessions"},
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "topic": {"type": "string", "minLength": 1, "maxLength": 120},
+          "durationMinutes": {"type": "integer", "minimum": 1, "maximum": 1440},
+          "note": {"type": "string", "maxLength": 500}
+        },
+        "required": ["topic", "durationMinutes"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "pomodoro_get_stats",
+      "description": "查看累计专注次数和分钟数。",
+      "route": {"method": "GET", "path": "/stats"},
+      "inputSchema": {"type": "object", "additionalProperties": false}
+    }
+  ]
+}

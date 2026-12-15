@@ -30,7 +30,7 @@ Call `window.StudyPilotPlugin.invoke(method, path, payload)` from the iframe. A 
 
 ## External embed
 
-Use frontend mode `EXTERNAL_EMBED` with `externalUrl` set to an absolute `https://` URL with a host and without credentials. Use permissions `{"storage":"none","network":"embed-only"}`. The embedded site must permit framing. External embeds have no backend routes or host bridge.
+Use frontend mode `EXTERNAL_EMBED` with `externalUrl` set to an absolute `https://` URL with a public host and without credentials. The local verifier rejects localhost and nonpublic IP literals without resolving the host or making an HTTP request. Use permissions `{"storage":"none","network":"embed-only"}`. The embedded site must permit framing. External embeds have no backend routes or host bridge.
 
 ## Agent tool declarations
 
@@ -41,10 +41,14 @@ Each declaration has a unique, nonempty `name`, a nonempty `description`, a `rou
 From `plugin-runtime/`, with Python 3.12:
 
 ```sh
-python -m plugin_runtime.cli verify --bundle-dir examples/vocab-flashcards
+python -m plugin_runtime.cli verify --bundle-dir examples/pomodoro-timer --smoke
 python -m plugin_runtime.cli init --bundle-dir examples/vocab-flashcards
 printf '%s\n' '{"method":"GET","path":"/cards","query":{},"body":null}' |
   python -m plugin_runtime.cli invoke --bundle-dir examples/vocab-flashcards
 ```
 
-`verify` returns `{ok, errors, warnings, manifest}` and exits 1 for rejected bundles. `init` initializes storage idempotently and exits 1 for failures. `invoke` reads JSON from stdin and returns the invocation envelope on stdout. Read its `status` for plugin or runtime failures.
+`verify` returns `{ok, errors, warnings, manifest, diagnostics, smoke}` and exits 1 on validation or smoke failure. Each diagnostic contains `code`, the bundle-relative `file`, a one-based `line` or `null`, `message`, and an actionable `hint`. For SQL errors where SQLite reports no offending token, the line identifies the start of the statement.
+
+Without `--smoke`, `smoke` is `null`. With it, `smoke` contains `ran`, `ok`, `route`, `status`, and `error`. After static validation, the runtime sends an empty query to the first declared GET route using a fresh in-memory SQLite database. A 2xx response passes. Bundles without a GET route skip execution and pass if static validation succeeded. The check leaves installed storage untouched.
+
+`init` initializes storage idempotently and exits 1 for failures. `invoke` reads JSON from stdin and returns the invocation envelope on stdout. Read its `status` for plugin or runtime failures.

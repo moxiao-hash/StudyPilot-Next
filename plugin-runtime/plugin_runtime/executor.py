@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,6 +17,7 @@ from types import SimpleNamespace
 from .validator import (
     CONFIG_LIMIT,
     DATA_ACTIONS,
+    DB_HINT,
     METHODS,
     SAFE_IMPORTS,
     ValidationError,
@@ -23,6 +25,7 @@ from .validator import (
     read_bundle_file,
     route_path,
     sql_authorizer,
+    sql_error_code,
     strict_json,
     validate_handler,
     verify,
@@ -33,7 +36,8 @@ DEFAULT_TIMEOUT = 5.0
 RUNTIME_DIR = Path(__file__).resolve().parent.parent
 WORKER = (
     "import sys; sys.path.insert(0, sys.argv.pop(1)); "
-    "from plugin_runtime.executor import worker; worker(float(sys.argv[1]))"
+    "from plugin_runtime.executor import worker; "
+    'worker(float(sys.argv[1]), ephemeral=sys.argv[2] == "memory")'
 )
 BUILTIN_NAMES = (
     "abs", "all", "any", "bool", "bytes", "dict", "enumerate", "filter", "float",
@@ -90,7 +94,7 @@ def initialize(bundle_dir, *, timeout=DEFAULT_TIMEOUT):
     return run_worker(bundle_dir, None, timeout)
 
 
-def run_worker(bundle_dir, request, timeout):
+def run_worker(bundle_dir, request, timeout, *, ephemeral=False):
     bundle = Path(bundle_dir).resolve()
     if not bundle.is_dir():
         return failure(400, "Bundle directory does not exist")
@@ -113,7 +117,7 @@ def run_worker(bundle_dir, request, timeout):
             stdin.seek(0)
             with subprocess.Popen(
                 [sys.executable, "-I", "-S", "-B", "-X", "utf8", "-c", WORKER,
-                 str(RUNTIME_DIR), str(timeout)],
+                 str(RUNTIME_DIR), str(timeout), "memory" if ephemeral else "bundle"],
                 stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                 cwd=bundle, env=env,
             ) as process:
@@ -245,7 +249,7 @@ def execute_handler(bundle, manifest, connection, request):
     return encoded
 
 
-def run_bundle(bundle, request):
+def run_bundle(bundle, request, *, ephemeral=False):
     verified = verify(bundle)
     if not verified["ok"]:
         return json_bytes(failure(400, "Bundle validation failed"))
@@ -262,19 +266,35 @@ def run_bundle(bundle, request):
     schema = manifest["backend"].get("schema")
     if not schema and (bundle / "schema.sql").is_file():
         schema = "schema.sql"
-    with closing(sqlite3.connect(database_path(bundle), timeout=DEFAULT_TIMEOUT)) as connection:
+    database = ":memory:" if ephemeral else database_path(bundle)
+    with closing(sqlite3.connect(database, timeout=DEFAULT_TIMEOUT)) as connection:
         connection.row_factory = sqlite3.Row
         initialize_database(connection, bundle, schema)
         if request is None:
             return json_bytes(response(200, None))
-        return execute_handler(bundle, manifest, connection, request)
+        try:
+            return execute_handler(bundle, manifest, connection, request)
+        except sqlite3.Error as error:
+            if not ephemeral:
+                raise
+            frames = traceback.extract_tb(error.__traceback__)
+            line = next((frame.lineno for frame in reversed(frames)
+                         if frame.filename == "<plugin handler>"), None)
+            code = sql_error_code(error)
+            hint = (DB_HINT + " Leave file and connection settings to the runtime."
+                    if code == "sql.forbidden" else
+                    DB_HINT + " Check the SQL and the tables defined in schema.sql.")
+            result = failure(500, str(error)[:1024])
+            result["diagnostic"] = {"code": code, "line": line, "hint": hint}
+            return json_bytes(result)
 
 
-def worker(timeout):
+def worker(timeout, *, ephemeral=False):
     # A worker's wall-clock deadline also applies if its CLI parent exits.
     signal.setitimer(signal.ITIMER_REAL, timeout)
     try:
-        result = run_bundle(Path.cwd(), strict_json(sys.stdin.buffer.read(CONFIG_LIMIT + 1)))
+        request = strict_json(sys.stdin.buffer.read(CONFIG_LIMIT + 1))
+        result = run_bundle(Path.cwd(), request, ephemeral=ephemeral)
     except OutputLimitError:
         result = json_bytes(failure(502, "Plugin output exceeds 512 KiB"))
     except Exception:  # noqa: BLE001
