@@ -1,0 +1,1046 @@
+<template>
+  <div
+    class="creator-page"
+    data-testid="plugin-creator-panel"
+    @dragover.prevent
+    @drop.prevent="onPanelDrop"
+  >
+    <!-- Subtle top utility bar -->
+    <header class="creator-topbar">
+      <RouterLink class="topbar-back" to="/plugins" data-testid="creator-back-link">
+        ← 返回插件中心
+      </RouterLink>
+      <div class="topbar-actions">
+        <button
+          type="button"
+          class="topbar-btn"
+          data-testid="creator-history-btn"
+          @click="store.toggleHistory()"
+        >
+          历史会话
+        </button>
+        <button
+          type="button"
+          class="topbar-btn"
+          data-testid="creator-new-session-btn"
+          @click="onNewSession"
+        >
+          新建对话
+        </button>
+        <RouterLink class="topbar-btn" to="/settings?section=ai" data-testid="creator-settings-link">
+          模型设置
+        </RouterLink>
+      </div>
+    </header>
+
+    <!-- History drawer -->
+    <div
+      v-if="store.showHistory"
+      class="creator-history-drawer"
+      data-testid="creator-history-list"
+      role="region"
+      aria-label="历史会话列表"
+    >
+      <div class="history-drawer-inner">
+        <p v-if="store.sessionHistory.length === 0" class="history-empty">
+          暂无历史会话
+        </p>
+        <button
+          v-for="item in store.sessionHistory"
+          :key="item.sessionId"
+          type="button"
+          class="history-item"
+          :class="{ 'is-current': item.sessionId === store.sessionId }"
+          data-testid="creator-history-item"
+          :data-session-id="item.sessionId"
+          @click="store.switchSession(item.sessionId)"
+        >
+          <span class="history-title">{{ item.title || '新对话' }}</span>
+          <span v-if="item.sessionId === store.sessionId" class="history-tag">当前</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Empty / Welcome State -->
+    <main v-if="isWelcomeState" class="creator-welcome" data-testid="creator-welcome-state">
+      <div class="welcome-center">
+        <span class="hero-badge">✨ 创造模式</span>
+        <h1 class="hero-title">与 Agent 对话，创造你的专属插件</h1>
+        <p class="hero-subtitle">
+          描述你想要的学习工具、数据看板或网页嵌入，Agent 将为你自动设计与构建。
+        </p>
+
+        <!-- Floating rounded chat input box -->
+        <form class="composer-box" data-testid="creator-composer-box" @submit.prevent="onSubmit">
+          <input
+            ref="fileInputRef"
+            type="file"
+            multiple
+            class="sr-only-file"
+            data-testid="creator-file-input"
+            @change="onFileSelected"
+          />
+
+          <div v-if="store.attachmentError" class="attachment-error" data-testid="creator-attachment-error">
+            {{ store.attachmentError }}
+          </div>
+          <div v-if="store.uploadingAttachment" class="attachment-uploading" data-testid="creator-attachment-uploading">
+            <span class="thinking-spinner" aria-hidden="true" />
+            <span>正在上传附件…</span>
+          </div>
+          <div v-if="store.pendingAttachments.length > 0" class="pending-attachments" data-testid="creator-pending-attachments">
+            <div v-for="att in store.pendingAttachments" :key="att.attachmentId" class="pending-att-item">
+              <img
+                v-if="att.isImage"
+                class="pending-att-thumb"
+                :src="attachmentUrl(att.previewUrl)"
+                :alt="att.filename"
+              />
+              <span v-else class="pending-att-icon" aria-hidden="true">📄</span>
+              <span class="pending-att-name" :title="att.filename">{{ att.filename }}</span>
+              <span class="pending-att-size">{{ formatSize(att.sizeBytes) }}</span>
+              <button
+                type="button"
+                class="pending-att-remove"
+                :aria-label="`移除 ${att.filename}`"
+                @click="store.removePendingAttachment(att.attachmentId)"
+              >
+                ×
+              </button>
+            </div>
+          </div>
+
+          <textarea
+            ref="composerRef"
+            v-model="inputQuery"
+            class="composer-textarea"
+            data-testid="creator-composer"
+            rows="3"
+            placeholder="描述你想创造的插件功能、交互方式或数据源，Enter 发送，Shift+Enter 换行…"
+            aria-label="描述你想创造的插件"
+            @keydown.enter="onComposerEnter"
+            @paste="onComposerPaste"
+          />
+
+          <div class="composer-bottom">
+            <button
+              type="button"
+              class="btn-attach"
+              data-testid="creator-attach-btn"
+              title="上传图片或文件（支持粘贴或拖拽）"
+              aria-label="上传图片或文件"
+              :disabled="store.uploadingAttachment"
+              @click="triggerFilePicker"
+            >
+              📎
+            </button>
+            <div class="composer-submit-group">
+              <button
+                v-if="!store.working"
+                class="btn-send-circle"
+                type="submit"
+                data-testid="creator-send-btn"
+                :disabled="(!inputQuery.trim() && store.pendingAttachments.length === 0) || store.uploadingAttachment"
+                aria-label="发送消息"
+                title="发送"
+              >
+                ↑
+              </button>
+              <template v-else>
+                <button
+                  v-if="inputQuery.trim()"
+                  class="btn-steer"
+                  type="button"
+                  data-testid="creator-steer-btn"
+                  @click="onSteer"
+                >
+                  插话
+                </button>
+                <button
+                  class="btn-stop"
+                  type="button"
+                  data-testid="creator-stop-btn"
+                  @click="store.requestStop()"
+                >
+                  停止
+                </button>
+              </template>
+            </div>
+          </div>
+        </form>
+
+        <!-- Quick-prompt pills -->
+        <div class="quick-pills" data-testid="creator-quick-pills">
+          <button
+            v-for="pill in QUICK_PROMPTS"
+            :key="pill.label"
+            type="button"
+            class="quick-pill"
+            :data-testid="`quick-pill-${pill.label}`"
+            @click="applyPrompt(pill.prompt)"
+          >
+            {{ pill.label }}
+          </button>
+        </div>
+
+        <!-- Subtle bottom 3-card starter row -->
+        <div class="starter-cards" data-testid="creator-starter-cards">
+          <button
+            v-for="card in STARTER_CARDS"
+            :key="card.title"
+            type="button"
+            class="starter-card"
+            @click="applyPrompt(card.prompt)"
+          >
+            <span class="starter-card-title">{{ card.title }}</span>
+            <span class="starter-card-desc">{{ card.desc }}</span>
+          </button>
+        </div>
+      </div>
+    </main>
+
+    <!-- Active Chat State -->
+    <main v-else class="creator-active" data-testid="creator-active-state">
+      <div ref="scrollRegion" class="creator-stream-scroll" @scroll="onContentScroll">
+        <div class="creator-stream">
+          <div
+            v-for="(msg, idx) in store.messages"
+            :key="idx"
+            class="message-bubble"
+            :class="`msg-${msg.role}`"
+          >
+            <div v-if="msg.attachments && msg.attachments.length > 0" class="msg-attachments">
+              <template v-for="att in msg.attachments" :key="att.attachmentId">
+                <a
+                  v-if="att.isImage"
+                  class="msg-att-image-link"
+                  :href="attachmentUrl(att.previewUrl)"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <img class="msg-att-image" :src="attachmentUrl(att.previewUrl)" :alt="att.filename" />
+                </a>
+                <span v-else class="msg-att-file">
+                  📎 {{ att.filename }}（{{ formatSize(att.sizeBytes) }}）
+                </span>
+              </template>
+            </div>
+            <AiMarkdownMessage :content="msg.content" />
+          </div>
+
+          <div
+            v-if="store.activeTurn && store.activeTurn.textContent.trim().length > 0"
+            class="message-bubble msg-assistant streaming"
+          >
+            <AiMarkdownMessage :content="store.activeTurn.textContent" />
+          </div>
+
+          <div
+            v-if="store.working && !store.pendingQuestion"
+            class="thinking-indicator"
+            data-testid="creator-working-indicator"
+            role="status"
+            aria-live="polite"
+          >
+            <span class="thinking-spinner" aria-hidden="true" />
+            <span class="thinking-text">{{ workingStatusLabel }}</span>
+          </div>
+
+          <AgentTaskActionCard
+            v-for="action in store.taskActions"
+            :key="action.actionId"
+            :action="action"
+            :busy="store.taskActionBusy[action.actionId]"
+            @confirm="store.updateTaskAction(action.actionId, 'confirm')"
+            @reject="store.updateTaskAction(action.actionId, 'reject')"
+            @refresh="store.updateTaskAction(action.actionId, 'refresh')"
+          />
+
+          <AgentQuestionCard
+            v-if="store.pendingQuestion"
+            :question="store.pendingQuestion"
+            :submitting="store.questionSubmitting"
+            @respond="onQuestionRespond"
+          />
+
+          <p v-if="store.lastError" class="chat-error-line" data-testid="creator-error-line">
+            {{ failureHint }}
+            <button
+              v-if="canRetry"
+              type="button"
+              class="btn-retry"
+              data-testid="creator-retry-btn"
+              :disabled="store.restarting"
+              @click="onRetry"
+            >
+              重试
+            </button>
+            <RouterLink v-else class="btn-retry" to="/settings?section=ai">去设置</RouterLink>
+          </p>
+        </div>
+      </div>
+
+      <!-- Docked bottom center composer -->
+      <footer class="creator-docked-footer">
+        <form class="composer-box composer-docked" data-testid="creator-composer-box" @submit.prevent="onSubmit">
+          <input
+            ref="fileInputRef"
+            type="file"
+            multiple
+            class="sr-only-file"
+            data-testid="creator-file-input"
+            @change="onFileSelected"
+          />
+
+          <div v-if="store.attachmentError" class="attachment-error" data-testid="creator-attachment-error">
+            {{ store.attachmentError }}
+          </div>
+          <div v-if="store.uploadingAttachment" class="attachment-uploading" data-testid="creator-attachment-uploading">
+            <span class="thinking-spinner" aria-hidden="true" />
+            <span>正在上传附件…</span>
+          </div>
+          <div v-if="store.pendingAttachments.length > 0" class="pending-attachments" data-testid="creator-pending-attachments">
+            <div v-for="att in store.pendingAttachments" :key="att.attachmentId" class="pending-att-item">
+              <img
+                v-if="att.isImage"
+                class="pending-att-thumb"
+                :src="attachmentUrl(att.previewUrl)"
+                :alt="att.filename"
+              />
+              <span v-else class="pending-att-icon" aria-hidden="true">📄</span>
+              <span class="pending-att-name" :title="att.filename">{{ att.filename }}</span>
+              <span class="pending-att-size">{{ formatSize(att.sizeBytes) }}</span>
+              <button
+                type="button"
+                class="pending-att-remove"
+                :aria-label="`移除 ${att.filename}`"
+                @click="store.removePendingAttachment(att.attachmentId)"
+              >
+                ×
+              </button>
+            </div>
+          </div>
+
+          <textarea
+            ref="composerRef"
+            v-model="inputQuery"
+            class="composer-textarea"
+            data-testid="creator-composer"
+            rows="2"
+            placeholder="继续补充需求或修改意见，Enter 发送，Shift+Enter 换行…"
+            aria-label="输入消息"
+            @keydown.enter="onComposerEnter"
+            @paste="onComposerPaste"
+          />
+
+          <div class="composer-bottom">
+            <button
+              type="button"
+              class="btn-attach"
+              data-testid="creator-attach-btn"
+              title="上传图片或文件（支持粘贴或拖拽）"
+              aria-label="上传图片或文件"
+              :disabled="store.uploadingAttachment"
+              @click="triggerFilePicker"
+            >
+              📎
+            </button>
+            <div class="composer-submit-group">
+              <button
+                v-if="!store.working"
+                class="btn-send-circle"
+                type="submit"
+                data-testid="creator-send-btn"
+                :disabled="(!inputQuery.trim() && store.pendingAttachments.length === 0) || store.uploadingAttachment"
+                aria-label="发送消息"
+                title="发送"
+              >
+                ↑
+              </button>
+              <template v-else>
+                <button
+                  v-if="inputQuery.trim()"
+                  class="btn-steer"
+                  type="button"
+                  data-testid="creator-steer-btn"
+                  @click="onSteer"
+                >
+                  插话
+                </button>
+                <button
+                  class="btn-stop"
+                  type="button"
+                  data-testid="creator-stop-btn"
+                  @click="store.requestStop()"
+                >
+                  停止
+                </button>
+              </template>
+            </div>
+          </div>
+        </form>
+      </footer>
+    </main>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import AiMarkdownMessage from '@/components/AiMarkdownMessage.vue'
+import AgentQuestionCard from '@/modules/floating-agent/AgentQuestionCard.vue'
+import AgentTaskActionCard from '@/modules/floating-agent/AgentTaskActionCard.vue'
+import { defaultBaseUrl, resolveAttachmentUrl } from '@/modules/floating-agent/floatingAgentClient'
+import { useFloatingAgentStore } from '@/modules/floating-agent/floatingAgentStore'
+import { extractPageContextFromRoute } from '@/modules/floating-agent/pageContext'
+
+const store = useFloatingAgentStore()
+const route = useRoute()
+
+const inputQuery = ref('')
+const composerRef = ref<HTMLTextAreaElement | null>(null)
+const fileInputRef = ref<HTMLInputElement | null>(null)
+const scrollRegion = ref<HTMLElement | null>(null)
+let followLatest = true
+let lastSent = ''
+
+const QUICK_PROMPTS = [
+  {
+    label: '单词闪卡',
+    prompt: '帮我创建一个「单词闪卡」插件，支持正反面翻转记忆、标记掌握状态和每日复习统计。',
+  },
+  {
+    label: '番茄钟计时器',
+    prompt: '帮我创建一个「番茄钟计时器」插件，支持 25 分钟专注与 5 分钟休息倒计时，并记录今日完成番茄数。',
+  },
+  {
+    label: '错题统计看板',
+    prompt: '帮我创建一个「错题统计看板」插件，按学科和错因分布展示学习薄弱点。',
+  },
+  {
+    label: '嵌入外部网页',
+    prompt: '帮我创建一个「嵌入外部网页」插件，支持自定义 URL 并在工作区内安全预览。',
+  },
+  {
+    label: '每日打卡清单',
+    prompt: '帮我创建一个「每日打卡清单」插件，支持添加学习任务、勾选完成和连续打卡天数统计。',
+  },
+] as const
+
+const STARTER_CARDS = [
+  {
+    title: '体验内置示例（单词闪卡）',
+    desc: '快速生成一个可交互的单词记忆卡片插件',
+    prompt: '帮我创建一个「单词闪卡」插件，支持导入词表、正反面翻转和熟练度标记。',
+  },
+  {
+    title: '全栈独立插件',
+    desc: '包含前端视图与本地数据存储的完整学习工具',
+    prompt: '我想创建一个带本地数据持久化的全栈学习插件，请先和我确认功能细节。',
+  },
+  {
+    title: '外部网页嵌入',
+    desc: '将常用文档、题库或工具网站集成到 StudyPilot',
+    prompt: '帮我创建一个外部网页嵌入插件，方便我在学习时快速访问指定网站。',
+  },
+] as const
+
+const isWelcomeState = computed(
+  () =>
+    store.messages.length === 0 &&
+    !store.activeTurn &&
+    !store.pendingQuestion &&
+    !store.working,
+)
+
+const workingStatusLabel = computed(() => '正在思考与构建…')
+
+const canRetry = computed(() => {
+  const err = store.lastError?.toLowerCase() ?? ''
+  return !err.includes('api_key') && !err.includes('未配置') && !err.includes('provider')
+})
+
+const failureHint = computed(() => {
+  if (!store.lastError) return ''
+  return `请求失败：${store.lastError}`
+})
+
+function attachmentUrl(previewUrl: string) {
+  return resolveAttachmentUrl(defaultBaseUrl(), previewUrl)
+}
+
+function formatSize(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function buildContext() {
+  return extractPageContextFromRoute({
+    path: route.path,
+    name: typeof route.name === 'string' ? route.name : undefined,
+    params: route.params as Record<string, string | string[]>,
+    query: route.query as Record<string, string | string[] | null | undefined>,
+  })
+}
+
+async function applyPrompt(prompt: string) {
+  inputQuery.value = prompt
+  await nextTick()
+  composerRef.value?.focus()
+}
+
+async function onSubmit() {
+  const text = inputQuery.value.trim()
+  if ((!text && store.pendingAttachments.length === 0) || store.uploadingAttachment) return
+  lastSent = text || '请查看我上传的附件。'
+  inputQuery.value = ''
+  followLatest = true
+  store.setPageContext(buildContext())
+  await store.sendUserMessage(text)
+}
+
+async function onSteer() {
+  const text = inputQuery.value.trim()
+  if (!text) return
+  inputQuery.value = ''
+  await store.steerUserMessage(text)
+}
+
+function onComposerEnter(event: KeyboardEvent) {
+  if (event.shiftKey || event.isComposing) return
+  event.preventDefault()
+  if (store.working) {
+    if (inputQuery.value.trim()) void onSteer()
+  } else {
+    void onSubmit()
+  }
+}
+
+function triggerFilePicker() {
+  fileInputRef.value?.click()
+}
+
+async function onFileSelected(event: Event) {
+  const input = event.target as HTMLInputElement | null
+  const files = input?.files ? Array.from(input.files) : []
+  if (files.length > 0) {
+    await store.uploadFiles(files)
+  }
+  if (input) input.value = ''
+}
+
+async function onComposerPaste(event: ClipboardEvent) {
+  const files = Array.from(event.clipboardData?.files ?? [])
+  if (files.length > 0) {
+    event.preventDefault()
+    await store.uploadFiles(files)
+  }
+}
+
+async function onPanelDrop(event: DragEvent) {
+  const files = Array.from(event.dataTransfer?.files ?? [])
+  if (files.length > 0) {
+    await store.uploadFiles(files)
+  }
+}
+
+function onQuestionRespond(answer: string | string[]) {
+  void store.respondToQuestion(answer)
+}
+
+async function onRetry() {
+  store.lastError = null
+  if (lastSent) {
+    store.setPageContext(buildContext())
+    await store.sendUserMessage(lastSent)
+  } else {
+    await store.initSession()
+  }
+}
+
+async function onNewSession() {
+  await store.startNewSession()
+  await nextTick()
+  composerRef.value?.focus()
+}
+
+function onContentScroll() {
+  const el = scrollRegion.value
+  if (!el) return
+  followLatest = el.scrollHeight - el.scrollTop - el.clientHeight < 48
+}
+
+watch(
+  () => [store.messages.length, store.activeTurn?.textContent, store.working],
+  async () => {
+    if (!followLatest) return
+    await nextTick()
+    const el = scrollRegion.value
+    if (el) el.scrollTop = el.scrollHeight
+  },
+)
+
+onMounted(() => {
+  store.setPageContext(buildContext())
+  void store.initSession()
+})
+</script>
+
+<style scoped>
+.creator-page {
+  min-height: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-canvas, #f8fafc);
+  color: var(--text-primary, #0f172a);
+}
+
+.creator-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 24px;
+  border-bottom: 1px solid var(--border, #e2e8f0);
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(8px);
+}
+
+.topbar-back {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-secondary, #475569);
+  text-decoration: none;
+}
+
+.topbar-back:hover {
+  color: var(--text-primary, #0f172a);
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.topbar-btn {
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border, #e2e8f0);
+  background: var(--surface, #ffffff);
+  color: var(--text-secondary, #334155);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.topbar-btn:hover {
+  background: var(--surface-subtle, #f1f5f9);
+}
+
+.creator-history-drawer {
+  border-bottom: 1px solid var(--border, #e2e8f0);
+  background: var(--surface, #ffffff);
+  padding: 10px 24px;
+}
+
+.history-drawer-inner {
+  max-width: 780px;
+  margin: 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.history-empty {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-secondary, #64748b);
+}
+
+.history-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border, #e2e8f0);
+  background: var(--surface-subtle, #f8fafc);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.history-item.is-current {
+  border-color: var(--accent, #2563eb);
+  color: var(--accent, #2563eb);
+}
+
+.history-tag {
+  font-size: 11px;
+  opacity: 0.8;
+}
+
+/* Welcome State */
+.creator-welcome {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 20px 48px;
+}
+
+.welcome-center {
+  width: 100%;
+  max-width: 760px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.hero-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 14px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent, #2563eb);
+  background: rgba(37, 99, 235, 0.08);
+  margin-bottom: 16px;
+}
+
+.hero-title {
+  margin: 0 0 10px;
+  font-size: clamp(24px, 3.2vw, 34px);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text-primary, #0f172a);
+}
+
+.hero-subtitle {
+  margin: 0 0 28px;
+  font-size: 15px;
+  color: var(--text-secondary, #64748b);
+  max-width: 560px;
+  line-height: 1.6;
+}
+
+/* Floating Rounded Composer */
+.composer-box {
+  max-width: 720px;
+  width: 100%;
+  min-height: 124px;
+  border-radius: 20px;
+  background: var(--surface, #ffffff);
+  border: 1px solid var(--border, #e2e8f0);
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.06);
+  padding: 14px 16px 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  text-align: left;
+}
+
+.composer-docked {
+  min-height: 96px;
+  margin: 0 auto;
+}
+
+.composer-textarea {
+  width: 100%;
+  border: none;
+  outline: none;
+  resize: none;
+  background: transparent;
+  font-family: inherit;
+  font-size: 15px;
+  line-height: 1.55;
+  color: var(--text-primary, #0f172a);
+}
+
+.composer-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 10px;
+}
+
+.btn-attach {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid var(--border, #e2e8f0);
+  background: var(--surface-subtle, #f8fafc);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+}
+
+.composer-submit-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.btn-send-circle {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: none;
+  background: var(--accent, #2563eb);
+  color: #ffffff;
+  font-size: 17px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.btn-send-circle:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.btn-steer,
+.btn-stop {
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border, #e2e8f0);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.btn-steer {
+  background: var(--surface, #ffffff);
+  color: var(--text-primary, #0f172a);
+}
+
+.btn-stop {
+  background: #fee2e2;
+  border-color: #fecaca;
+  color: #b91c1c;
+}
+
+.sr-only-file {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+
+/* Quick-prompt pills */
+.quick-pills {
+  margin-top: 18px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  max-width: 720px;
+}
+
+.quick-pill {
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border, #e2e8f0);
+  background: var(--surface, #ffffff);
+  color: var(--text-secondary, #334155);
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.quick-pill:hover {
+  border-color: var(--accent, #2563eb);
+  color: var(--accent, #2563eb);
+}
+
+/* Bottom 3-card starter row */
+.starter-cards {
+  margin-top: 28px;
+  width: 100%;
+  max-width: 720px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.starter-card {
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--border, #e2e8f0);
+  background: rgba(255, 255, 255, 0.72);
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.starter-card:hover {
+  border-color: var(--accent, #2563eb);
+  background: var(--surface, #ffffff);
+}
+
+.starter-card-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary, #0f172a);
+}
+
+.starter-card-desc {
+  font-size: 12px;
+  color: var(--text-secondary, #64748b);
+  line-height: 1.45;
+}
+
+/* Active Chat State */
+.creator-active {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.creator-stream-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 24px 20px;
+}
+
+.creator-stream {
+  max-width: 780px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.message-bubble {
+  padding: 12px 16px;
+  border-radius: 14px;
+  line-height: 1.6;
+}
+
+.msg-user {
+  align-self: flex-end;
+  max-width: 82%;
+  background: var(--accent, #2563eb);
+  color: #ffffff;
+}
+
+.msg-assistant {
+  align-self: flex-start;
+  width: 100%;
+  background: var(--surface, #ffffff);
+  border: 1px solid var(--border, #e2e8f0);
+}
+
+.creator-docked-footer {
+  padding: 12px 20px 20px;
+  background: linear-gradient(to top, var(--bg-canvas, #f8fafc) 75%, transparent);
+}
+
+.thinking-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-secondary, #64748b);
+}
+
+.thinking-spinner {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid var(--border, #cbd5e1);
+  border-top-color: var(--accent, #2563eb);
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.chat-error-line {
+  font-size: 13px;
+  color: #b91c1c;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.btn-retry {
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid #fecaca;
+  background: #fef2f2;
+  color: #b91c1c;
+  font-size: 12px;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.pending-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.pending-att-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: var(--surface-subtle, #f1f5f9);
+  font-size: 12px;
+}
+
+.pending-att-thumb {
+  width: 22px;
+  height: 22px;
+  object-fit: cover;
+  border-radius: 4px;
+}
+
+.pending-att-remove {
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.attachment-error {
+  font-size: 12px;
+  color: #b91c1c;
+  margin-bottom: 6px;
+}
+
+.attachment-uploading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary, #64748b);
+  margin-bottom: 6px;
+}
+
+@media (max-width: 720px) {
+  .starter-cards {
+    grid-template-columns: 1fr;
+  }
+}
+</style>
