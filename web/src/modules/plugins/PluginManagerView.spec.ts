@@ -65,10 +65,20 @@ describe('PluginManagerView', () => {
     const core = wrapper.get('[aria-labelledby="core-title"]')
     expect(core.text()).toContain('学习路线')
     expect(core.findAll('button, a')).toHaveLength(0)
+    expect(core.get('[title="查看主干学习路线"]').text()).toBe('学习路线')
+    expect(wrapper.get('.page-header .page-title').text()).toBe('插件中心')
+    expect(wrapper.findAll('.page > section').map((section) => section.attributes('aria-labelledby')))
+      .toEqual(['plugins-title', 'core-title'])
+    const empty = wrapper.get('.card.empty-state')
+    expect(empty.findAll('ol li').map((step) => step.text()))
+      .toEqual(['安装校验', '审批启用', '侧边栏独立运行'])
+    expect(empty.findAll('button')).toHaveLength(2)
     await button('安装单词闪卡').trigger('click')
     await flushPromises()
     expect(pluginsApi.installExample).toHaveBeenCalledTimes(1)
-    expect(wrapper.text()).toContain('待审批')
+    expect(wrapper.get('.install-notice').text()).toContain('点击「审批」')
+    expect(button('单词闪卡已安装').element.disabled).toBe(true)
+    expect(wrapper.get('.plugin-card .badge-warning').text()).toBe('待审批')
     expect(wrapper.get('a').text()).toBe('预览')
 
     await button('审批').trigger('click')
@@ -97,6 +107,27 @@ describe('PluginManagerView', () => {
     await flushPromises()
     expect(pluginsApi.uninstall).toHaveBeenCalledWith('example')
     expect(wrapper.text()).toContain('还没有安装插件')
+  })
+
+  it('counts and filters installed plugins, including an empty filter', async () => {
+    vi.mocked(pluginsApi.list).mockResolvedValue([
+      { ...example, status: 'ENABLED' },
+      { ...example, id: 'embed', slug: 'external', name: '外部工具', pluginType: 'EXTERNAL_EMBED', status: 'FAILED' },
+    ])
+    await mountManager()
+
+    expect(button('单词闪卡已安装').element.disabled).toBe(true)
+    const filters = wrapper.get('[aria-label="按插件状态筛选"]')
+    expect(filters.findAll('button').map((filter) => filter.text()))
+      .toEqual(['全部 2', '已启用 1', '待审批 0', '已停用 0', '异常 1'])
+    await button('异常 1').trigger('click')
+    expect(button('异常 1').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.findAll('.plugin-card h3').map((card) => card.text())).toEqual(['外部工具'])
+    await button('已停用 0').trigger('click')
+    expect(wrapper.text()).toContain('当前筛选下没有插件')
+    expect(wrapper.find('.card.empty-state').exists()).toBe(false)
+    await button('全部 2').trigger('click')
+    expect(wrapper.findAll('.plugin-card')).toHaveLength(2)
   })
 
   it('validates the external embed URL before installing', async () => {
@@ -144,6 +175,7 @@ describe('PluginManagerView', () => {
       Object.defineProperty(inputs[index].element, 'files', { value: [file] })
       await inputs[index].trigger('change')
     }
+    expect(dialog.get('[id="bundle-frontendHtml-file"]').text()).toMatch(/index\.html.* B/u)
     await dialog.trigger('submit')
     await flushPromises()
     expect(pluginsApi.install).toHaveBeenCalledWith({

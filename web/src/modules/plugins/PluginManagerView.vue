@@ -1,32 +1,32 @@
 <template>
-  <div class="plugin-center">
-    <section aria-labelledby="core-title">
-      <div class="section-heading">
-        <h1 id="core-title">主干能力</h1>
-        <span class="tag">只读</span>
+  <div class="page">
+    <header class="page-header">
+      <div>
+        <h1 class="page-title">插件中心</h1>
+        <p class="page-subtitle">安装、审批和管理你的插件。</p>
       </div>
-      <p v-if="coreLoading" role="status">正在加载主干能力…</p>
-      <p v-else-if="coreError" class="error" role="alert">{{ coreError }}</p>
-      <p v-else-if="!coreCapabilities.length">暂无主干能力</p>
-      <ul v-else class="core-grid">
-        <li v-for="capability in coreCapabilities" :key="capability.id" class="panel">
-          <strong>{{ capability.name }}</strong>
-          <p>{{ capability.description }}</p>
-        </li>
-      </ul>
-    </section>
+      <div class="actions">
+        <button v-if="store.plugins.length" class="btn btn-secondary" type="button"
+          :disabled="busy || exampleInstalled" @click="installExample">
+          {{ exampleInstalled ? '单词闪卡已安装' : '安装单词闪卡' }}
+        </button>
+        <button class="btn btn-primary" type="button" :disabled="busy" @click="openInstall">
+          安装插件
+        </button>
+      </div>
+    </header>
 
-    <section aria-labelledby="plugins-title">
+    <section aria-labelledby="plugins-title" class="workspace">
       <div class="section-heading">
         <h2 id="plugins-title">我的插件</h2>
-        <div class="actions">
-          <button class="btn btn-secondary" type="button" :disabled="busy" @click="installExample">
-            安装单词闪卡
-          </button>
-          <button class="btn btn-primary" type="button" :disabled="busy" @click="openInstall">
-            安装插件
-          </button>
-        </div>
+        <span v-if="store.plugins.length" class="section-count">共 {{ store.plugins.length }} 个插件</span>
+      </div>
+      <div v-if="installedPlugin" class="install-notice">
+        <p role="status">
+          {{ installedPlugin.name }}已安装。
+          <template v-if="installedPlugin.status === 'PENDING_APPROVAL'">点击「审批」确认权限并启用，随后可从侧边栏打开。</template>
+        </p>
+        <button class="btn btn-ghost btn-sm" type="button" @click="installedId = null">关闭提示</button>
       </div>
       <p v-if="actionError" class="error" role="alert">{{ actionError }}</p>
       <p v-if="store.loading && !store.plugins.length" role="status">正在加载插件…</p>
@@ -34,65 +34,111 @@
         {{ store.error }}
         <button class="btn btn-ghost btn-sm" type="button" @click="store.loadPlugins()">重试</button>
       </p>
-      <p v-else-if="!store.plugins.length" class="empty">还没有安装插件。</p>
-      <ul v-if="store.plugins.length" class="plugin-list">
-        <li v-for="plugin in store.plugins" :key="plugin.id" class="panel plugin-row">
-          <div class="plugin-info">
-            <span class="plugin-icon" aria-hidden="true">{{ plugin.icon || '🧩' }}</span>
-            <div>
-              <strong>{{ plugin.name }}</strong>
-              <small>v{{ plugin.version }} · {{ plugin.pluginType === 'EXTERNAL_EMBED' ? '外部嵌入' : '全栈插件' }}</small>
-              <p>{{ plugin.description }}</p>
-              <span class="tag" :data-status="plugin.status">{{ statusLabels[plugin.status] }}</span>
+      <div v-else-if="!store.plugins.length" class="card empty-state">
+        <span class="plugin-icon" aria-hidden="true">🧩</span>
+        <h3>还没有安装插件</h3>
+        <p>从内置的艾宾浩斯单词闪卡开始，或安装自定义插件。</p>
+        <ol class="lifecycle">
+          <li>安装校验</li>
+          <li>审批启用</li>
+          <li>侧边栏独立运行</li>
+        </ol>
+        <div class="actions">
+          <button class="btn btn-primary" type="button" :disabled="busy || exampleInstalled" @click="installExample">
+            安装单词闪卡
+          </button>
+          <button class="btn btn-secondary" type="button" :disabled="busy" @click="openInstall">
+            自定义或外部嵌入
+          </button>
+        </div>
+      </div>
+      <template v-if="store.plugins.length">
+        <div class="filters" role="group" aria-label="按插件状态筛选">
+          <button v-for="filter in filters" :key="filter.status" class="btn btn-sm filter-pill" type="button"
+            :class="selectedStatus === filter.status ? 'btn-primary' : 'btn-secondary'"
+            :aria-pressed="selectedStatus === filter.status" @click="selectedStatus = filter.status">
+            {{ filter.label }} <span>{{ filter.count }}</span>
+          </button>
+        </div>
+        <p v-if="!visiblePlugins.length" class="filtered-empty" role="status">当前筛选下没有插件。</p>
+        <ul v-else class="plugin-list">
+          <li v-for="plugin in visiblePlugins" :key="plugin.id" class="card plugin-card">
+            <div class="plugin-info">
+              <span class="plugin-icon" aria-hidden="true">{{ plugin.icon || '🧩' }}</span>
+              <div class="plugin-summary">
+                <div class="plugin-title">
+                  <h3>{{ plugin.name }}</h3>
+                  <small>v{{ plugin.version }}</small>
+                  <span class="badge badge-neutral">{{ pluginTypeLabels[plugin.pluginType] }}</span>
+                  <span class="badge" :class="statusInfo[plugin.status].badge">{{ statusInfo[plugin.status].label }}</span>
+                </div>
+                <p>{{ plugin.description }}</p>
+              </div>
             </div>
-          </div>
-          <div class="actions">
-            <RouterLink
-              v-if="plugin.status === 'ENABLED' || plugin.status === 'PENDING_APPROVAL'"
-              class="btn btn-secondary btn-sm"
-              :to="{ name: 'plugin-view', params: { pluginId: plugin.id } }"
-            >{{ plugin.status === 'ENABLED' ? '打开' : '预览' }}</RouterLink>
-            <button v-if="plugin.status === 'PENDING_APPROVAL'" class="btn btn-primary btn-sm" type="button"
-              :disabled="busy" @click="showDetails(plugin.id, true)">审批</button>
-            <button v-if="plugin.status === 'DISABLED'" class="btn btn-secondary btn-sm" type="button"
-              :disabled="busy" @click="transition(plugin.id, 'enable')">启用</button>
-            <button v-if="plugin.status === 'ENABLED'" class="btn btn-secondary btn-sm" type="button"
-              :disabled="busy" @click="transition(plugin.id, 'disable')">停用</button>
-            <button class="btn btn-ghost btn-sm" type="button" :disabled="busy"
-              @click="showDetails(plugin.id)">日志</button>
-            <button class="btn btn-ghost btn-sm danger" type="button" :disabled="busy"
-              @click="openUninstall(plugin)">卸载</button>
-          </div>
-        </li>
+            <div class="actions">
+              <button v-if="plugin.status === 'PENDING_APPROVAL'" class="btn btn-primary btn-sm" type="button"
+                :disabled="busy" @click="showDetails(plugin.id, true)">审批</button>
+              <RouterLink v-if="plugin.status === 'ENABLED' || plugin.status === 'PENDING_APPROVAL'"
+                class="btn btn-sm" :class="plugin.status === 'ENABLED' ? 'btn-primary' : 'btn-secondary'"
+                :to="{ name: 'plugin-view', params: { pluginId: plugin.id } }"
+              >{{ plugin.status === 'ENABLED' ? '打开' : '预览' }}</RouterLink>
+              <button v-if="plugin.status === 'DISABLED'" class="btn btn-primary btn-sm" type="button"
+                :disabled="busy" @click="transition(plugin.id, 'enable')">启用</button>
+              <button v-if="plugin.status === 'ENABLED'" class="btn btn-secondary btn-sm" type="button"
+                :disabled="busy" @click="transition(plugin.id, 'disable')">停用</button>
+              <button class="btn btn-ghost btn-sm" type="button" :disabled="busy"
+                @click="showDetails(plugin.id)">日志</button>
+              <button class="btn btn-ghost btn-sm error" type="button" :disabled="busy"
+                @click="openUninstall(plugin)">卸载</button>
+            </div>
+          </li>
+        </ul>
+      </template>
+    </section>
+
+    <section class="core-strip" aria-labelledby="core-title">
+      <h2 id="core-title"><span aria-hidden="true">🔒</span> 主干能力（只读锁定）</h2>
+      <span v-if="coreLoading" role="status">正在加载主干能力…</span>
+      <span v-else-if="coreError" class="error" role="alert">{{ coreError }}</span>
+      <span v-else-if="!coreCapabilities.length">暂无主干能力</span>
+      <ul v-else class="core-labels">
+        <li v-for="capability in coreCapabilities" :key="capability.id"
+          class="badge badge-neutral" :title="capability.description">{{ capability.name }}</li>
       </ul>
     </section>
 
     <div v-if="installOpen" class="overlay" @click.self="closeInstall" @keydown.esc="closeInstall">
-      <form class="dialog" role="dialog" aria-modal="true" aria-labelledby="install-title" @submit.prevent="submitInstall">
+      <form class="card dialog" role="dialog" aria-modal="true" aria-labelledby="install-title" @submit.prevent="submitInstall">
         <h2 id="install-title">安装插件</h2>
-        <label>安装方式
-          <select v-model="mode" class="input">
+        <label class="form-field">
+          <span class="form-label">安装方式</span>
+          <select v-model="mode" class="select">
             <option value="bundle">自定义 Bundle</option>
             <option value="embed">外部嵌入</option>
           </select>
         </label>
         <template v-if="mode === 'bundle'">
-          <label>manifest.json <input type="file" accept=".json,application/json" required
-            @change="selectFile('manifest', $event)"></label>
-          <label>backend/handler.py <input type="file" accept=".py" required
-            @change="selectFile('backendCode', $event)"></label>
-          <label>前端 HTML <input type="file" accept=".html,text/html" required
-            @change="selectFile('frontendHtml', $event)"></label>
-          <label>schema.sql（可选） <input type="file" accept=".sql"
-            @change="selectFile('schemaSql', $event)"></label>
+          <div v-for="field in bundleFields" :key="field.key" class="form-field">
+            <label :for="`bundle-${field.key}`" class="form-label">{{ field.label }}</label>
+            <input :id="`bundle-${field.key}`" class="input" type="file" :accept="field.accept"
+              :required="field.required" :aria-describedby="`bundle-${field.key}-file`"
+              @change="selectFile(field.key, $event)">
+            <span :id="`bundle-${field.key}-file`" class="form-hint" aria-live="polite">
+              {{ formatFile(files[field.key]) ?? field.limit }}
+            </span>
+          </div>
         </template>
         <template v-else>
-          <label>标识 <input v-model.trim="embed.slug" class="input" required
-            pattern="[a-z0-9][a-z0-9\-]{1,47}" placeholder="my-console"></label>
-          <label>显示名称 <input v-model.trim="embed.name" class="input" maxlength="120" required></label>
-          <label>简介 <textarea v-model.trim="embed.description" class="input" maxlength="500" required /></label>
-          <label>HTTPS 网址 <input v-model.trim="embed.url" class="input" type="url" required
-            placeholder="https://example.com/dashboard"></label>
+          <label class="form-field"><span class="form-label">标识</span>
+            <input v-model.trim="embed.slug" class="input" required
+              pattern="[a-z0-9][a-z0-9\-]{1,47}" placeholder="my-console"></label>
+          <label class="form-field"><span class="form-label">显示名称</span>
+            <input v-model.trim="embed.name" class="input" maxlength="120" required></label>
+          <label class="form-field"><span class="form-label">简介</span>
+            <textarea v-model.trim="embed.description" class="textarea" maxlength="500" required /></label>
+          <label class="form-field"><span class="form-label">HTTPS 网址</span>
+            <input v-model.trim="embed.url" class="input" type="url" required
+              placeholder="https://example.com/dashboard"></label>
         </template>
         <p v-if="dialogError" class="error" role="alert">{{ dialogError }}</p>
         <div class="actions dialog-actions">
@@ -103,20 +149,33 @@
     </div>
 
     <div v-if="detail" class="overlay" @click.self="closeDetail" @keydown.esc="closeDetail">
-      <section class="dialog" role="dialog" aria-modal="true" aria-labelledby="detail-title">
+      <section class="card dialog" role="dialog" aria-modal="true" aria-labelledby="detail-title">
         <h2 id="detail-title">{{ detail.name }} · {{ approving ? '审批' : '插件日志' }}</h2>
-        <dl v-if="detail.manifest?.permissions" class="permission-list">
-          <dt>存储权限</dt><dd>{{ detail.manifest.permissions.storage }}</dd>
-          <dt>网络权限</dt><dd>{{ detail.manifest.permissions.network }}</dd>
-        </dl>
+        <p v-if="approving" class="form-hint">确认插件权限后启用，随后可从侧边栏打开。</p>
+        <div v-if="detail.manifest?.permissions" class="dialog-section">
+          <h3>申请权限</h3>
+          <dl class="permission-list">
+            <dt>存储权限</dt><dd><span class="badge badge-neutral">{{ detail.manifest.permissions.storage }}</span></dd>
+            <dt>网络权限</dt><dd><span class="badge badge-neutral">{{ detail.manifest.permissions.network }}</span></dd>
+          </dl>
+        </div>
         <p v-if="detail.externalUrl">嵌入网址 · {{ detail.externalUrl }}</p>
+        <div v-if="detail.verificationLog" class="dialog-section">
+          <div class="plugin-title">
+            <h3>安装校验</h3>
+            <span class="badge" :class="detail.verificationLog.ok ? 'badge-success' : 'badge-danger'">
+              {{ detail.verificationLog.ok ? '已通过' : '校验失败' }}
+            </span>
+          </div>
+          <ul v-if="detail.verificationLog.errors.length || detail.verificationLog.warnings.length" class="diagnostics">
+            <li v-for="(line, index) in detail.verificationLog.errors" :key="`error-${index}`" class="error">错误 · {{ line }}</li>
+            <li v-for="(line, index) in detail.verificationLog.warnings" :key="`warning-${index}`">警告 · {{ line }}</li>
+          </ul>
+        </div>
         <p v-if="detail.lastError" class="error">{{ detail.lastError }}</p>
-        <ul v-if="detail.verificationLog?.errors.length || detail.verificationLog?.warnings.length">
-          <li v-for="(line, index) in [...detail.verificationLog.errors, ...detail.verificationLog.warnings]"
-            :key="index">{{ line }}</li>
-        </ul>
         <template v-if="!approving">
-          <p v-if="!detail.auditLogs.length">暂无审计日志</p>
+          <h3>审计日志</h3>
+          <p v-if="!detail.auditLogs.length" class="form-hint">暂无审计日志</p>
           <ul v-else class="audit-list">
             <li v-for="log in detail.auditLogs" :key="log.id">
               <span>{{ log.action }} · {{ log.status }}</span>
@@ -135,13 +194,13 @@
     </div>
 
     <div v-if="removing" class="overlay" @click.self="closeUninstall" @keydown.esc="closeUninstall">
-      <section class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="uninstall-title">
+      <section class="card dialog" role="alertdialog" aria-modal="true" aria-labelledby="uninstall-title">
         <h2 id="uninstall-title">卸载 {{ removing.name }}？</h2>
         <p>这会永久删除该插件及其独立存储的数据。</p>
         <p v-if="dialogError" class="error" role="alert">{{ dialogError }}</p>
         <div class="actions dialog-actions">
           <button class="btn btn-secondary" type="button" :disabled="busy" @click="closeUninstall">取消</button>
-          <button class="btn btn-primary" type="button" :disabled="busy" @click="uninstall">确认卸载</button>
+          <button class="btn btn-danger" type="button" :disabled="busy" @click="uninstall">确认卸载</button>
         </div>
       </section>
     </div>
@@ -149,10 +208,10 @@
 </template>
 
 <script setup lang="ts">
-import { reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import {
   isHttpsEmbed, pluginsApi, type CoreCapability, type PluginDetail, type PluginInstallRequest,
-  type PluginStatus, type UserPlugin,
+  type PluginStatus, type PluginType, type UserPlugin,
 } from '@/services/current/plugins'
 import { describeError } from '@/services/http'
 import { useAuthStore } from '@/stores/auth'
@@ -172,15 +231,43 @@ const detail = ref<PluginDetail | null>(null)
 const approving = ref(false)
 const removing = ref<UserPlugin | null>(null)
 const embed = reactive({ slug: '', name: '', description: '', url: '' })
-const files = new Map<'manifest' | 'backendCode' | 'frontendHtml' | 'schemaSql', File>()
+const bundleFields = [
+  { key: 'manifest', label: 'manifest.json', accept: '.json,application/json', required: true, limit: '最大 512 KiB' },
+  { key: 'backendCode', label: 'backend/handler.py', accept: '.py', required: true, limit: '最大 512 KiB' },
+  { key: 'frontendHtml', label: '前端 HTML', accept: '.html,text/html', required: true, limit: '最大 256 KiB' },
+  { key: 'schemaSql', label: 'schema.sql（可选）', accept: '.sql', required: false, limit: '最大 512 KiB' },
+] as const
+type BundleField = typeof bundleFields[number]['key']
+const files = ref<Partial<Record<BundleField, File>>>({})
 let ownerRevision = 0
 
-const statusLabels: Record<PluginStatus, string> = {
-  PENDING_APPROVAL: '待审批',
-  ENABLED: '已启用',
-  DISABLED: '已停用',
-  FAILED: '校验失败',
+const statusInfo = {
+  ENABLED: { label: '已启用', filter: '已启用', badge: 'badge-success' },
+  PENDING_APPROVAL: { label: '待审批', filter: '待审批', badge: 'badge-warning' },
+  DISABLED: { label: '已停用', filter: '已停用', badge: 'badge-neutral' },
+  FAILED: { label: '校验失败', filter: '异常', badge: 'badge-danger' },
+} satisfies Record<PluginStatus, { label: string; filter: string; badge: string }>
+const pluginTypeLabels: Record<PluginType, string> = {
+  FULLSTACK_SANDBOX: '全栈沙箱',
+  EXTERNAL_EMBED: '外部嵌入',
 }
+const selectedStatus = ref<PluginStatus | 'all'>('all')
+const filters = computed(() => {
+  const counts: Record<PluginStatus, number> = { ENABLED: 0, PENDING_APPROVAL: 0, DISABLED: 0, FAILED: 0 }
+  for (const plugin of store.plugins) counts[plugin.status]++
+  return [
+    { status: 'all' as const, label: '全部', count: store.plugins.length },
+    ...(Object.keys(statusInfo) as PluginStatus[]).map((status) => ({
+      status, label: statusInfo[status].filter, count: counts[status],
+    })),
+  ]
+})
+const visiblePlugins = computed(() => selectedStatus.value === 'all'
+  ? store.plugins
+  : store.plugins.filter((plugin) => plugin.status === selectedStatus.value))
+const exampleInstalled = computed(() => store.plugins.some((plugin) => plugin.slug === 'vocab-flashcards'))
+const installedId = ref<string | null>(null)
+const installedPlugin = computed(() => store.plugins.find((plugin) => plugin.id === installedId.value))
 
 watch(() => auth.user?.id, async (owner, _old, onCleanup) => {
   ownerRevision++
@@ -191,6 +278,9 @@ watch(() => auth.user?.id, async (owner, _old, onCleanup) => {
   detail.value = null
   removing.value = null
   actionError.value = ''
+  selectedStatus.value = 'all'
+  installedId.value = null
+  files.value = {}
   dialogError.value = ''
   coreCapabilities.value = []
   coreError.value = ''
@@ -208,7 +298,7 @@ watch(() => auth.user?.id, async (owner, _old, onCleanup) => {
   }
 }, { immediate: true })
 
-watch(mode, () => files.clear())
+watch(mode, () => { files.value = {} })
 
 async function perform(operation: (isCurrent: () => boolean) => Promise<void>, inDialog = false) {
   if (busy.value) return
@@ -226,13 +316,22 @@ async function perform(operation: (isCurrent: () => boolean) => Promise<void>, i
   }
 }
 
+async function saveInstallation(installation: Promise<UserPlugin>, isCurrent: () => boolean) {
+  await store.savePlugin(() => installation)
+  const plugin = await installation
+  if (!isCurrent()) return
+  selectedStatus.value = 'all'
+  installedId.value = plugin.status === 'FAILED' ? null : plugin.id
+}
+
 function installExample() {
-  return perform(() => store.savePlugin(pluginsApi.installExample))
+  if (exampleInstalled.value) return
+  return perform((isCurrent) => saveInstallation(pluginsApi.installExample(), isCurrent))
 }
 
 function openInstall() {
   Object.assign(embed, { slug: '', name: '', description: '', url: '' })
-  files.clear()
+  files.value = {}
   mode.value = 'bundle'
   dialogError.value = ''
   installOpen.value = true
@@ -242,10 +341,16 @@ function closeInstall() {
   if (!busy.value) installOpen.value = false
 }
 
-function selectFile(field: Parameters<typeof files.get>[0], event: Event) {
+function selectFile(field: BundleField, event: Event) {
   const file = (event.target as HTMLInputElement).files?.[0]
-  if (file) files.set(field, file)
-  else files.delete(field)
+  if (file) files.value[field] = file
+  else delete files.value[field]
+}
+
+function formatFile(file: File | undefined) {
+  if (!file) return
+  const size = file.size < 1024 ? `${file.size} B` : `${(file.size / 1024).toFixed(1)} KiB`
+  return `${file.name} · ${size}`
 }
 
 async function buildInstall(): Promise<PluginInstallRequest | null> {
@@ -262,10 +367,7 @@ async function buildInstall(): Promise<PluginInstallRequest | null> {
     } }
   }
 
-  const manifestFile = files.get('manifest')
-  const backend = files.get('backendCode')
-  const frontend = files.get('frontendHtml')
-  const schema = files.get('schemaSql')
+  const { manifest: manifestFile, backendCode: backend, frontendHtml: frontend, schemaSql: schema } = files.value
   if (!manifestFile || !backend || !frontend) {
     dialogError.value = '请选择清单、Python 处理器与前端 HTML'
     return null
@@ -303,7 +405,7 @@ function submitInstall() {
   return perform(async (isCurrent) => {
     const input = await buildInstall()
     if (!input || !isCurrent()) return
-    await store.savePlugin(() => pluginsApi.install(input))
+    await saveInstallation(pluginsApi.install(input), isCurrent)
     if (isCurrent()) installOpen.value = false
   }, true)
 }
@@ -325,7 +427,11 @@ function closeDetail() {
 function transition(id: string, action: 'approve' | 'enable' | 'disable') {
   return perform(async (isCurrent) => {
     await store.savePlugin(() => pluginsApi.transition(id, action))
-    if (isCurrent() && action === 'approve') detail.value = null
+    if (!isCurrent()) return
+    if (action === 'approve') {
+      detail.value = null
+      if (installedId.value === id) installedId.value = null
+    }
   }, action === 'approve')
 }
 
@@ -361,30 +467,110 @@ function formatLog(detail: unknown) {
 </script>
 
 <style scoped>
-.plugin-center { display: grid; gap: 32px; max-width: 1120px; }
-.section-heading, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.section-heading { justify-content: space-between; margin-bottom: 12px; }
-.section-heading h1, .section-heading h2, .dialog h2 { margin: 0; }
-.core-grid, .plugin-list, .audit-list { display: grid; gap: 10px; list-style: none; padding: 0; margin: 0; }
-.core-grid { grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); }
-.panel, .empty { background: var(--color-surface, white); border: 1px solid var(--color-border, #d9e2ee); border-radius: 12px; padding: 16px; }
-.panel p { margin: 4px 0 0; overflow-wrap: anywhere; }
-.plugin-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
-.plugin-info { display: flex; gap: 12px; align-items: flex-start; min-width: 0; }
-.plugin-info small { display: block; opacity: .75; margin-top: 2px; }
-.plugin-icon { font-size: 24px; }
-.tag { display: inline-block; padding: 2px 8px; margin-top: 6px; border-radius: 999px; background: #edf1f6; color: #344358; font-size: 12px; }
-.tag[data-status="ENABLED"] { background: #e1f4e7; color: #196941; }
-.tag[data-status="PENDING_APPROVAL"] { background: #fff2d6; color: #774b0d; }
-.tag[data-status="FAILED"] { background: #fae6e4; color: #a32a23; }
-.error, .danger { color: #a32a23; }
+.workspace { display: grid; gap: 12px; }
+.section-heading, .actions, .plugin-title, .filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.section-heading h2 { font-size: 17px; }
+.section-count, .plugin-summary small, .plugin-summary p, .empty-state p, .filtered-empty {
+  color: var(--color-text-secondary);
+}
+.filter-pill { border-radius: 999px; }
+.filter-pill span { font-variant-numeric: tabular-nums; }
+
+.empty-state { display: grid; justify-items: center; gap: 12px; padding: 36px 16px; text-align: center; }
+.empty-state h3 { font-size: 18px; }
+.empty-state p, .install-notice p, .plugin-summary p, .dialog p { margin: 0; }
+.empty-state .actions { justify-content: center; }
+.lifecycle {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  list-style: inside decimal;
+  padding: 0;
+  margin: 0 0 4px;
+  font-size: 13px;
+  color: var(--color-text-secondary);
+}
+.lifecycle li::marker { color: var(--color-primary); font-weight: 700; }
+
+.install-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--color-primary-soft);
+}
+.filtered-empty { margin: 0; padding: 16px 0; }
+.plugin-list, .audit-list, .core-labels { list-style: none; padding: 0; margin: 0; }
+.plugin-list { display: grid; gap: 10px; }
+.plugin-list .plugin-card { margin: 0; }
+.plugin-card {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px 20px;
+  padding: 16px;
+}
+.plugin-info { display: flex; align-items: flex-start; flex: 1 1 300px; gap: 12px; min-width: 0; }
+.plugin-summary { min-width: 0; overflow-wrap: anywhere; }
+.plugin-summary p { margin-top: 4px; }
+.plugin-title h3 { font-size: 15px; }
+.plugin-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--color-primary-soft);
+  font-size: 22px;
+}
+
+.core-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  min-height: 52px;
+  margin-top: 20px;
+  padding: 8px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-secondary);
+  background: var(--color-surface);
+}
+.core-strip h2 { flex: none; font-size: 13px; }
+.core-strip > span { overflow-wrap: anywhere; }
+.core-labels { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+
+.error { color: var(--color-danger); }
 .overlay { position: fixed; z-index: 30; inset: 0; display: grid; place-items: center; background: #17253977; padding: 16px; }
-.dialog { display: grid; gap: 14px; width: min(540px, 100%); max-height: 90vh; overflow: auto; padding: 20px; border-radius: 12px; background: var(--color-surface, white); overflow-wrap: anywhere; }
-.dialog label { display: grid; gap: 5px; }
+.dialog { display: grid; gap: 14px; width: min(540px, 100%); max-height: 90dvh; overflow: auto; overflow-wrap: anywhere; }
+.dialog h2 { font-size: 18px; }
+.dialog h3 { font-size: 14px; }
+.dialog .form-field { min-width: 0; margin: 0; }
 .dialog-actions { justify-content: flex-end; }
-.permission-list { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; }
+.dialog-section { display: grid; gap: 8px; padding: 12px; border-radius: var(--radius-sm); background: var(--color-bg); }
+.permission-list { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 4px 12px; margin: 0; }
 .permission-list dd { margin: 0; }
-.audit-list li { padding: 8px 0; border-bottom: 1px solid var(--color-border, #d9e2ee); }
-.audit-list time { display: block; opacity: .75; font-size: 12px; }
+.diagnostics { margin: 0; padding-left: 20px; }
+.audit-list li { padding: 8px 0; border-top: 1px solid var(--color-border); }
+.audit-list time { display: block; color: var(--color-text-secondary); font-size: 12px; }
 .audit-list pre { white-space: pre-wrap; margin: 4px 0; }
+
+@media (max-width: 640px) {
+  .core-strip { align-items: flex-start; flex-direction: column; }
+  .core-labels { justify-content: flex-start; }
+}
 </style>
