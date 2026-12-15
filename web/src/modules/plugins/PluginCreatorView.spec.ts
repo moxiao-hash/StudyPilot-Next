@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { reactive } from 'vue'
+import { pluginsApi, type PluginDetail } from '@/services/current/plugins'
 import PluginCreatorView from './PluginCreatorView.vue'
 import type { ChatMessage } from '@/modules/floating-agent/floatingAgentStore'
 import { FALLBACK_SLASH_CATALOG, type ResolvedSlashCommand } from '@/modules/floating-agent/slashCommands'
@@ -109,7 +110,9 @@ describe('PluginCreatorView', () => {
     mockStore.pendingAttachments = []
     mockStore.asideReply = null
     mockStore.slashError = ''
+    vi.restoreAllMocks()
     vi.clearAllMocks()
+    vi.spyOn(pluginsApi, 'list').mockResolvedValue([])
   })
 
   async function mountCreator() {
@@ -138,6 +141,45 @@ describe('PluginCreatorView', () => {
     expect(wrapper.find('[data-testid="creator-composer"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="creator-quick-pills"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="creator-starter-cards"]').exists()).toBe(true)
+  })
+
+  it.each([
+    ['体验内置示例（单词闪卡）', 'vocab-flashcards'],
+    ['体验内置示例（番茄钟）', 'pomodoro-timer'],
+  ])('fills the starter prompt for %s', async (title, code) => {
+    const wrapper = await mountCreator()
+    const starter = wrapper.findAll('[data-testid="creator-starter-cards"] button')
+      .find(button => button.text().includes(title))
+    expect(starter).toBeDefined()
+    await starter!.trigger('click')
+    expect(wrapper.get<HTMLTextAreaElement>('[data-testid="creator-composer"]').element.value).toContain(code)
+  })
+
+  it('refreshes after a turn and keeps the approved plugin available to open', async () => {
+    const plugin: PluginDetail = {
+      id: 'timer', slug: 'pomodoro-timer', name: '番茄钟', version: '1.0.0', icon: '⏱',
+      description: '记录专注', pluginType: 'FULLSTACK_SANDBOX', status: 'PENDING_APPROVAL',
+      createdAt: '', updatedAt: '', manifest: {}, verificationLog: { ok: true, warnings: [], errors: [] },
+      auditLogs: [],
+    }
+    const list = vi.mocked(pluginsApi.list).mockResolvedValueOnce([]).mockResolvedValueOnce([plugin])
+    vi.spyOn(pluginsApi, 'detail').mockResolvedValue(plugin)
+    vi.spyOn(pluginsApi, 'transition').mockResolvedValue({ ...plugin, status: 'ENABLED' })
+    const wrapper = await mountCreator()
+
+    mockStore.working = true
+    await flushPromises()
+    expect(wrapper.find('[data-testid="plugin-approval-card"]').exists()).toBe(false)
+    mockStore.messages.push({ role: 'assistant', content: '插件待审批。' })
+    mockStore.working = false
+    await flushPromises()
+
+    expect(list).toHaveBeenCalledTimes(2)
+    const card = wrapper.get('[data-testid="plugin-approval-card"]')
+    expect(card.text()).toContain('番茄钟')
+    await card.get('[data-testid="plugin-approval-approve"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="plugin-approval-card"]').text()).toContain('立即打开')
   })
 
   it('fills composer and focuses it when clicking a quick-prompt pill', async () => {

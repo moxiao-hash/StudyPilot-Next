@@ -107,11 +107,10 @@ test('registerRuntimeContext handles businessSource explicitly and rejects unkno
   assert.ok(s1[0].text.includes('业务工具数据为合成只读数据'))
   assert.ok(!s1[0].text.includes('真实 Java 后端'))
 
-  // 2. 显式 java-real：必须声明为真实 Java 后端只读数据
   const s2 = []
   registerRuntimeContext(mockCtx(s2), { transport: 'official', provider: 'deepseek-official', model: 'deepseek-flash', businessSource: 'java-real' })
   assert.equal(s2.length, 1)
-  assert.ok(s2[0].text.includes('业务工具数据为真实 Java 后端只读数据'))
+  assert.match(s2[0].text, /真实 Java 后端.*插件安装和更新等待用户批准/)
 
   const withPreview = []
   registerRuntimeContext(mockCtx(withPreview), {

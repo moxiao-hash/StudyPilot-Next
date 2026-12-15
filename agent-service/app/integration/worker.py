@@ -482,6 +482,7 @@ class ControlWorker:
                 BusinessClientError,
                 DIRECT_CREATE_TOOLS,
                 GOVERNED_CRUD_TOOLS,
+                PLUGIN_DIRECT_TOOLS,
             )
 
             token = current_binding.token
@@ -502,6 +503,10 @@ class ControlWorker:
                     except TypeError:
                         action = self.task_actions.preview(token, self.session_id, action_turn, arguments)
                     res = {"action": action}
+                elif tool_name in PLUGIN_DIRECT_TOOLS:
+                    res = self.business_client.invoke_plugin(
+                        token=token, tool_name=tool_name, arguments=arguments
+                    )
                 elif tool_name in ALLOWED_BUSINESS_TOOLS:
                     res = self.business_client.invoke(token=token, tool_name=tool_name, arguments=arguments)
                 elif hasattr(self.business_client, "invoke_crud_direct"):
@@ -569,7 +574,7 @@ class ControlWorker:
         self,
         request_id: str,
         ok: bool,
-        result: dict | None = None,
+        result: dict | list | None = None,
         error: dict | None = None,
     ) -> None:
         if self._proc is None or self._proc.stdin is None:
