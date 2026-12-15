@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createServer } from 'node:http'
-import { createGuardedFetch } from '../../app/integration/official_transport.mjs'
+import { createGuardedFetch, withBtwHeaders } from '../../app/integration/official_transport.mjs'
 
 const endpoint = 'http://127.0.0.1:12345/chat/completions'
 const body = () => JSON.stringify({ model: 'deepseek-flash', messages: [{ role: 'user', content: '合成测试' }], stream: true, stream_options: { include_usage: true }, thinking: { type: 'disabled' }, max_tokens: 2048 })
@@ -119,4 +119,39 @@ test('only configured sessions can advertise the governed task preview', async (
   const enabled = setup(undefined, { allowTaskPreview: true })
   await (await enabled.fetch(endpoint, init)).text()
   assert.equal(JSON.parse(enabled.calls[0][1].body).tools[0].function.name, 'learning_task_update')
+})
+
+test('aside enforces session, tool, endpoint and model limits while settling budget independently', async () => {
+  const usage = { prompt_tokens: 20, completion_tokens: 8 }
+  const success = () => new Response(`data: {"choices":[{"finish_reason":"stop"}]}\n\ndata: ${JSON.stringify({ usage })}\n\ndata: [DONE]\n\n`)
+  const s = setup(success, { allowCompaction: true })
+  const marker = { 'x-deepseek-harness-btw': '1' }
+  const aside = { ...options(), headers: { ...options().headers, ...marker } }
+  for (const headers of [
+    { ...aside.headers, 'x-deepseek-harness-session-id': 'other' },
+    { ...marker },
+    { ...aside.headers, 'x-deepseek-harness-btw': 'yes' },
+    { ...aside.headers, 'x-deepseek-harness-compact': '1' },
+  ]) {
+    await assert.rejects(s.fetch(endpoint, { ...aside, headers }))
+  }
+  for (const patch of [
+    { tools: [] }, { tools: null }, { model: 'other' }, { max_tokens: 2049 },
+    { messages: [{ role: 'user', content: 'x'.repeat(48_000) }] },
+  ]) {
+    await assert.rejects(s.fetch(endpoint, { ...aside, body: JSON.stringify({ ...JSON.parse(body()), ...patch }) }))
+  }
+  await assert.rejects(s.fetch(endpoint + '?other', aside))
+  assert.equal(s.rpcCalls.length, 0)
+  const main = { ...options(), body: JSON.stringify({ ...JSON.parse(body()), tools: [] }) }
+  await Promise.all([
+    withBtwHeaders(marker, async () => (await s.fetch(endpoint, options())).text()),
+    (async () => (await s.fetch(endpoint, main)).text())(),
+  ])
+  assert.deepEqual(s.rpcCalls.filter(call => call.action === 'reserve'), [
+    { action: 'reserve', aside: true }, { action: 'reserve' },
+  ])
+  assert.equal(s.rpcCalls.filter(call => call.action === 'settle').length, 2)
+  assert.equal(s.rpcCalls.filter(call => call.action === 'complete').length, 2)
+  assert.ok(s.calls.every(([, init]) => !new Headers(init.headers).has('x-deepseek-harness-btw')))
 })

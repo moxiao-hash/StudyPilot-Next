@@ -21,7 +21,9 @@
 
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { acceptBudgetResponse } from './official_transport.mjs'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { acceptBudgetResponse, withBtwHeaders } from './official_transport.mjs'
 
 const DRIVER_NAME = 'studypilot-m1z1-worker-driver'
 const M5_PROMPT = readFileSync(new URL('./m5_system_prompt.txt', import.meta.url), 'utf8').trim()
@@ -34,7 +36,7 @@ const LEGACY_PROMPT_SECTIONS = new Set([
 ])
 
 export const name = DRIVER_NAME
-export const inject = ['studyPilotControl', 'systemPrompt', 'tools', 'agents']
+export const inject = ['studyPilotControl', 'systemPrompt', 'tools', 'agents', 'llm']
 
 // Conservative headroom below the unchanged 48KB transport cap. Native message
 // JSON includes source/identity framing, so this deliberately overestimates the
@@ -193,8 +195,80 @@ export function createBusinessRpcHandler(emitFn, { timeoutMs = 15_000, businessS
   return { service, acceptBusinessResponse, dispose }
 }
 
-/** Forward one op to the control service; never fabricates a success. */
-async function runOp(control, op, params) {
+const OFFLINE_AUX_PROVIDER = 'studypilot-offline-aux'
+
+function harnessModule(relativePath) {
+  return import(pathToFileURL(join(process.env.STUDYPILOT_HARNESS_ROOT, relativePath)).href)
+}
+
+function nativeAgent(control, sessionId) {
+  const agent = control.agentOf(sessionId)
+  if (!agent) throw Object.assign(new Error('Session agent is unavailable'), { code: 'NOT_FOUND' })
+  return agent
+}
+
+function sessionBusy() {
+  return Object.assign(new Error('当前对话正在工作，请稍后重试。'), { code: 'SESSION_BUSY' })
+}
+
+async function registerOfflineAuxiliary(ctx) {
+  const { LlmAdapter } = await harnessModule('packages/llm/llm/lib/index.js')
+  class OfflineAuxiliaryAdapter extends LlmAdapter {
+    async *stream(options) {
+      const text = options.purpose === 'compaction'
+        ? options.messages.slice(0, -1).filter(message => message.role === 'user')
+          .flatMap(message => message.content).filter(block => block.type === 'text')
+          .map(block => block.text.slice(0, 30)).join('；').slice(0, 80)
+        : '离线旁问演示。连接模型后可获取基于当前对话的回答。'
+      const answer = text || '离线压缩演示：暂无可提取的用户问题。'
+      yield { type: 'block-start', index: 0, blockType: 'text' }
+      yield { type: 'text-delta', index: 0, text: answer }
+      yield { type: 'block-end', index: 0, block: { type: 'text', text: answer } }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    }
+  }
+  ctx.get('llm').registerAdapter([OFFLINE_AUX_PROVIDER], new OfflineAuxiliaryAdapter())
+}
+
+async function runBtw(ctx, agent, config, args, signal) {
+  const derived = agent.session.deriveMessages()
+  const { BlockAssembler, createUserMessage } = await harnessModule('packages/llm/llm/lib/index.js')
+  const target = agent.session.requestHeader()?.config ?? agent.options
+  let system
+  // An established conversation already carries the system head in derived.
+  if (derived[0]?.role !== 'system') {
+    const { renderPrompt } = await harnessModule('packages/core/system-prompt/lib/index.js')
+    system = renderPrompt(await ctx.systemPrompt.assemble({ agent, scope: agent, signal }))
+  }
+  const btwPrompt = [
+    '请将下面的问题作为临时旁问。基于当前对话简洁回答，需要时说明信息不足。',
+    args,
+  ].join('\n\n')
+  const headers = { 'x-deepseek-harness-btw': '1' }
+  const assembler = new BlockAssembler()
+  await withBtwHeaders(headers, async () => {
+    for await (const chunk of ctx.get('llm').stream({
+      provider: config.transport === 'offline-mock' ? OFFLINE_AUX_PROVIDER : (target.provider ?? config.provider),
+      model: target.model ?? config.model,
+      messages: [...derived, createUserMessage({
+        content: [{ type: 'text', text: btwPrompt }], source: { kind: 'user' },
+      })],
+      ...(system ? { system } : {}),
+      maxTokens: Math.min(Number(process.env.STUDYPILOT_OFFICIAL_MAX_TOKENS || 2048), 1024),
+      sessionId: agent.session.id,
+      headers,
+      signal,
+    })) assembler.push(chunk)
+  })
+  const finish = assembler.finish.kind
+  const text = assembler.blocks().filter(block => block.type === 'text').map(block => block.text).join('').trim()
+  if (!['stop', 'max-tokens'].includes(finish) || !text) {
+    throw Error('旁问模型调用失败或未返回文本。')
+  }
+  return { text }
+}
+
+async function runOp(ctx, control, config, compacting, signal, op, params) {
   switch (op) {
     case 'create':
       return control.create({
@@ -214,7 +288,43 @@ async function runOp(control, op, params) {
         maxTokens: params.maxTokens,
         ...(params.clientContext === undefined ? {} : { clientContext: params.clientContext }),
       })
+    case 'btw':
+      return runBtw(ctx, nativeAgent(control, params.sessionId), config, params.args, signal)
+    case 'contextInfo': {
+      const { session } = nativeAgent(control, params.sessionId)
+      return {
+        messageCount: session.deriveMessages().length,
+        tokens: ctx.get('tokenMeter')?.measure(session).totalTokens ?? null,
+      }
+    }
+    case 'compact': {
+      const agent = nativeAgent(control, params.sessionId)
+      if (compacting.has(params.sessionId)) throw sessionBusy()
+      compacting.add(params.sessionId)
+      try {
+        const meter = ctx.get('tokenMeter')
+        const tokensBefore = meter.measure(agent.session).totalTokens
+        const result = await ctx.get('compaction').compactNow(agent, signal)
+        if (result === null) return { compacted: false }
+        return {
+          compacted: true,
+          compactedItems: result.shadowedSeqs.length,
+          shadowedTokens: result.shadowedTokenCount,
+          tokensBefore,
+          tokensAfter: meter.measure(agent.session).totalTokens,
+          summarySeq: result.summarySeq,
+        }
+      } catch (error) {
+        if (error?.name === 'ManualCompactionError' && error.code === 'busy') throw sessionBusy()
+        throw error
+      } finally {
+        compacting.delete(params.sessionId)
+      }
+    }
     case 'prompt':
+      if (params.idleOnly && (compacting.has(params.sessionId) || nativeAgent(control, params.sessionId).status !== 'idle')) {
+        throw sessionBusy()
+      }
       return control.prompt({
         sessionId: params.sessionId,
         messageId: params.messageId,
@@ -752,7 +862,11 @@ async function main(ctx, config = {}) {
     })
   }
 
-  const ready = ctx.get('appReady')
+  if (config.transport === 'offline-mock' && process.env.STUDYPILOT_HARNESS_ROOT) {
+    await registerOfflineAuxiliary(ctx)
+  }
+  const compacting = new Set()
+  const shutdown = new AbortController()
   let shuttingDown = false
 
   const onLine = (line) => {
@@ -770,13 +884,15 @@ async function main(ctx, config = {}) {
     if (req.type !== 'op') return
     if (req.op === 'shutdown') {
       shuttingDown = true
+      shutdown.abort()
       emit({ type: 'response', requestId: req.requestId, ok: true, result: { status: 'ACCEPTED' } })
       ctx.get('appExit')?.(0)
       return
     }
     void (async () => {
       try {
-        const result = await runOp(control, req.op, req.params ?? {})
+        const signal = AbortSignal.any([shutdown.signal, AbortSignal.timeout(110_000)])
+        const result = await runOp(ctx, control, config, compacting, signal, req.op, req.params ?? {})
         if (req.op === 'create' || req.op === 'resume' || req.op === 'prompt') {
           ensureListen(req.params.sessionId)
         }
@@ -802,6 +918,7 @@ async function main(ctx, config = {}) {
     businessRpc.dispose()
     if (!shuttingDown) {
       shuttingDown = true
+      shutdown.abort()
       ctx.get('appExit')?.(0)
     }
   }

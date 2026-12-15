@@ -113,25 +113,32 @@
           有什么想聊的？直接输入即可。
         </p>
 
-        <div v-for="(msg, idx) in store.messages" :key="idx" class="message-bubble" :class="`msg-${msg.role}`">
-          <div v-if="msg.attachments && msg.attachments.length > 0" class="msg-attachments">
-            <template v-for="att in msg.attachments" :key="att.attachmentId">
-              <a
-                v-if="att.isImage"
-                class="msg-att-image-link"
-                :href="attachmentUrl(att.previewUrl)"
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                <img class="msg-att-image" :src="attachmentUrl(att.previewUrl)" :alt="att.filename" />
-              </a>
-              <span v-else class="msg-att-file">
-                📎 {{ att.filename }}（{{ formatSize(att.sizeBytes) }}）
-              </span>
+        <template v-for="(msg, idx) in store.messages" :key="idx">
+          <AgentSystemCard v-if="msg.role === 'system'" :message="msg" @dismiss="store.dismissSystemMessage(msg.id)" />
+          <div v-else class="message-bubble" :class="`msg-${msg.role}`">
+            <div v-if="msg.role === 'user' && msg.attachments && msg.attachments.length > 0" class="msg-attachments">
+              <template v-for="att in msg.attachments" :key="att.attachmentId">
+                <a
+                  v-if="att.isImage"
+                  class="msg-att-image-link"
+                  :href="attachmentUrl(att.previewUrl)"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <img class="msg-att-image" :src="attachmentUrl(att.previewUrl)" :alt="att.filename" />
+                </a>
+                <span v-else class="msg-att-file">
+                  📎 {{ att.filename }}（{{ formatSize(att.sizeBytes) }}）
+                </span>
+              </template>
+            </div>
+            <template v-if="msg.role === 'user' && msg.skill">
+              <span class="skill-pill" data-testid="agent-skill-pill">⚡ /{{ msg.skill.name }}</span>
+              <div v-if="msg.skill.args" class="skill-args" data-testid="agent-skill-args">{{ msg.skill.args }}</div>
             </template>
+            <AiMarkdownMessage v-else :content="msg.content" />
           </div>
-          <AiMarkdownMessage :content="msg.content" />
-        </div>
+        </template>
 
         <div v-if="store.activeTurn && store.activeTurn.textContent.trim().length > 0" class="message-bubble msg-assistant streaming">
           <AiMarkdownMessage :content="store.activeTurn.textContent" />
@@ -180,7 +187,22 @@
         </p>
       </div>
 
+      <AgentAsideOverlay
+        v-if="store.asideReply"
+        v-bind="store.asideReply"
+        @close="store.dismissAside"
+      />
+
       <footer class="panel-footer">
+        <SlashCommandPopover
+          v-if="showSlashPopover"
+          ref="slashPopover"
+          :items="slashItems"
+          :arg-hint-info="slashArgHint"
+          @select="selectSlashCommand"
+          @dismiss="slashDismissed = true"
+        />
+        <p v-if="store.slashError" class="attachment-error" data-testid="slash-error" role="status">{{ store.slashError }}</p>
         <div v-if="store.attachmentError" class="attachment-error" data-testid="attachment-error">
           {{ store.attachmentError }}
         </div>
@@ -238,7 +260,9 @@
             placeholder="输入消息，支持粘贴或拖拽附件"
             aria-label="输入消息"
             @input="onComposerInput"
-            @keydown.enter="onComposerEnter"
+            @keydown="onComposerKeydown"
+            @compositionstart="composerComposing = true"
+            @compositionend="composerComposing = false"
             @paste="onComposerPaste"
           />
           <button
@@ -246,10 +270,10 @@
             class="btn-send"
             type="submit"
             data-testid="chat-send-btn"
-            :disabled="(!inputQuery.trim() && store.pendingAttachments.length === 0) || store.uploadingAttachment"
-            aria-label="发送消息"
+            :disabled="(!inputQuery.trim() && store.pendingAttachments.length === 0) || store.uploadingAttachment || (!slashLabel && store.commandPending)"
+            :aria-label="slashLabel || '发送消息'"
           >
-            发送
+            {{ slashLabel || '发送' }}
           </button>
           <template v-else>
             <button
@@ -257,10 +281,10 @@
               class="btn-steer"
               type="button"
               data-testid="chat-steer-btn"
-              aria-label="插话补充"
+              :aria-label="slashLabel || '插话补充'"
               @click="onSteer"
             >
-              插话
+              {{ slashLabel || '插话' }}
             </button>
             <button
               class="btn-stop"
@@ -284,6 +308,10 @@ import { useRoute, useRouter } from 'vue-router'
 import AiMarkdownMessage from '@/components/AiMarkdownMessage.vue'
 import { FROZEN_RESOURCE_MATRIX, resolveNamedRouteFromUiAction } from '@/modules/assistant/uiActionDispatcher'
 import { useUiActionAdapterStore } from '@/stores/uiActionAdapter'
+import AgentAsideOverlay from './AgentAsideOverlay.vue'
+import AgentSystemCard from './AgentSystemCard.vue'
+import SlashCommandPopover from './SlashCommandPopover.vue'
+import { filterSlashCommands, isSlashInput, parseSlashQuery, resolveSlashCommand, type SlashCommandDefinition, type ResolvedSlashCommand } from './slashCommands'
 import AgentQuestionCard from './AgentQuestionCard.vue'
 import AgentTaskActionCard from './AgentTaskActionCard.vue'
 import { defaultBaseUrl, resolveAttachmentUrl } from './floatingAgentClient'
@@ -292,12 +320,42 @@ import { extractPageContextFromRoute } from './pageContext'
 
 const store = useFloatingAgentStore()
 const inputQuery = ref('')
+const slashPopover = ref<InstanceType<typeof SlashCommandPopover> | null>(null)
+const slashDismissed = ref(false)
+const composerComposing = ref(false)
+const slashQuery = computed(() => parseSlashQuery(inputQuery.value))
+const resolvedSlash = computed(() => resolveSlashCommand(inputQuery.value, store.slashCommands))
+const slashItems = computed(() => slashQuery.value ? filterSlashCommands(store.slashCommands, slashQuery.value.query) : [])
+const slashArgHint = computed(() => {
+  if (!/^\/\S+[^\S\r\n]/.test(inputQuery.value)) return null
+  const def = resolvedSlash.value?.def
+  return def?.argHint ? { name: def.name, hint: def.argHint, description: def.description } : null
+})
+const showSlashPopover = computed(() => !slashDismissed.value && !composerComposing.value && !!(slashQuery.value || slashArgHint.value))
+const slashLabel = computed(() => {
+  if (!isSlashInput(inputQuery.value)) return ''
+  return resolvedSlash.value?.def.name === 'btw' ? '旁问' : '执行'
+})
+
+watch(inputQuery, (value, previous) => {
+  slashDismissed.value = false
+  store.slashError = ''
+  if (isSlashInput(value) && !isSlashInput(previous)) void store.loadSlashCommands()
+}, { flush: 'sync' })
+
+watch(() => store.open, open => {
+  if (!open) {
+    composerComposing.value = false
+    slashDismissed.value = true
+    store.dismissAside()
+  }
+})
 const scrollRegion = ref<HTMLElement | null>(null)
 const composerRef = ref<HTMLTextAreaElement | null>(null)
 const fileInputRef = ref<HTMLInputElement | null>(null)
 let followLatest = true
 let touchY = 0
-let lastSent = ''
+let lastSent: string | ResolvedSlashCommand = ''
 
 const RESIZE_DIRS = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'] as const
 type ResizeDir = (typeof RESIZE_DIRS)[number]
@@ -684,6 +742,12 @@ function onPanelTouchMove(event: TouchEvent) {
 }
 
 function onPanelKeydown(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229) return
+  if (event.key.toLowerCase() === 'escape' && store.asideReply) {
+    store.dismissAside()
+    event.preventDefault()
+    return
+  }
   const target = event.target as HTMLElement | null
   if (target && (target.tagName === 'TEXTAREA' || target.tagName === 'INPUT')) return
   const region = scrollRegion.value
@@ -722,19 +786,33 @@ function onComposerInput(event: Event) {
   resizeComposer(event.target as HTMLTextAreaElement)
 }
 
-function onComposerEnter(event: KeyboardEvent) {
-  // 中文/日文 IME 组合输入期间不发送，避免把候选词当成提交
-  if (event.isComposing) return
+function onComposerKeydown(event: KeyboardEvent) {
+  if (composerComposing.value || event.isComposing || event.keyCode === 229) return
+  if (event.key.toLowerCase() === 'escape' && store.asideReply) {
+    store.dismissAside()
+  }
+  const enter = event.key.toLowerCase() === 'enter'
+  if (!(enter && event.shiftKey) && slashPopover.value?.handleKeydown(event)) {
+    event.preventDefault()
+    event.stopPropagation()
+    return
+  }
+  if (!enter) return
   if (event.shiftKey) {
-    nextTick(() => resizeComposer(event.target as HTMLTextAreaElement))
+    nextTick(() => resizeComposer(composerRef.value))
     return
   }
   event.preventDefault()
-  if (store.working) {
-    onSteer()
-  } else {
-    onSubmit()
-  }
+  if (store.working) onSteer()
+  else onSubmit()
+}
+
+function selectSlashCommand(def: SlashCommandDefinition) {
+  inputQuery.value = `/${def.name} `
+  void nextTick(() => {
+    composerRef.value?.focus()
+    resizeComposer(composerRef.value)
+  })
 }
 
 function attachmentUrl(previewUrl: string): string {
@@ -775,9 +853,38 @@ function onPanelDrop(event: DragEvent) {
   }
 }
 
+function handleSlashInput(): boolean {
+  if (!isSlashInput(inputQuery.value)) return false
+  const command = resolvedSlash.value
+  const error = command ? store.commandBlockReason(command) : '未知命令，输入 /help 查看可用命令。'
+  if (!command || error) {
+    slashDismissed.value = true
+    store.slashError = error
+    return true
+  }
+  inputQuery.value = ''
+  void nextTick(() => resizeComposer(composerRef.value))
+  if (command.def.clientOnly) {
+    switch (command.def.name) {
+      case 'clear': void store.startNewSession(); break
+      case 'stop': void store.requestStop(); break
+      case 'resume':
+        if (!store.showHistory) void store.toggleHistory()
+        break
+      case 'file': triggerFilePicker(); break
+      default: store.slashError = '此命令暂不可用。'
+    }
+  } else {
+    if (command.def.kind === 'skill') lastSent = command
+    void store.executeSlashCommand(command)
+  }
+  return true
+}
+
 function onSubmit() {
+  if (composerComposing.value || handleSlashInput()) return
   const text = inputQuery.value.trim()
-  if ((!text && store.pendingAttachments.length === 0) || store.working || store.uploadingAttachment) return
+  if ((!text && store.pendingAttachments.length === 0) || store.working || store.uploadingAttachment || store.commandPending) return
   lastSent = text || '请查看我上传的附件。'
   inputQuery.value = ''
   nextTick(() => resizeComposer(composerRef.value))
@@ -785,6 +892,7 @@ function onSubmit() {
 }
 
 function onSteer() {
+  if (composerComposing.value || handleSlashInput()) return
   const text = inputQuery.value.trim()
   if (!text || !store.working) return
   inputQuery.value = ''
@@ -796,18 +904,22 @@ function onQuestionRespond(answer: string | string[]) {
   void store.respondToQuestion(answer)
 }
 
+function retryMessage(message: string | ResolvedSlashCommand) {
+  return typeof message === 'string' ? store.sendUserMessage(message) : store.executeSlashCommand(message)
+}
+
 async function onRetry() {
   if (closedSessionError) {
     const previousSessionId = store.sessionId
     const message = lastSent
     await store.restartSession()
     if (message && store.sessionId && store.sessionId !== previousSessionId && !store.lastError) {
-      await store.sendUserMessage(message)
+      await retryMessage(message)
     }
     return
   }
   store.lastError = null
-  if (lastSent) void store.sendUserMessage(lastSent)
+  if (lastSent) void retryMessage(lastSent)
   else void store.initSession()
 }
 
@@ -1089,10 +1201,33 @@ onBeforeUnmount(() => {
 }
 
 .panel-footer {
+  position: relative;
   flex: 0 0 auto;
   padding: 10px 14px;
   border-top: 1px solid #f1f5f9;
   background: #fff;
+}
+
+.panel-footer :deep(.slash-popover) {
+  position: absolute;
+  z-index: 2;
+  inset-inline: 14px;
+  bottom: 100%;
+}
+
+.skill-pill {
+  display: inline-block;
+  border-radius: 999px;
+  padding: 2px 7px;
+  background: #eef2ff;
+  color: #4338ca;
+  font: 600 11px/1.4 ui-monospace, monospace;
+}
+
+.skill-args {
+  margin-top: 4px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .input-form {

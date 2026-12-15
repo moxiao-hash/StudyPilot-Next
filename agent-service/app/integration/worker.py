@@ -227,7 +227,11 @@ def build_worker_command(
         compaction_overlay = (
             "- id: compaction-basic\n  config:\n"
             f"    maxTokens: {min(official_max_tokens, 4096)}\n    compactionRetries: 0\n    maxOverflowRetries: 1\n"
-        ) if mode == "deepseek-official" else ""
+        ) if mode == "deepseek-official" else (
+            "- id: compaction-basic\n  config:\n"
+            "    summarizationProvider: studypilot-offline-aux\n"
+            "    summarizationModel: mock-m1\n"
+        )
         persona_overlay = ""
         if official_task_preview:
             persona = driver.with_name("m5_system_prompt.txt").read_text(encoding="utf-8").strip()
@@ -253,6 +257,7 @@ def build_worker_command(
         "DSH_HOME": str(home),
         "DSH_STUDYPILOT_PROJECTION_DIR": str(projections),
         "DSH_TELEMETRY_DISABLED": "1",
+        "STUDYPILOT_HARNESS_ROOT": str(Path(harness_root).resolve()),
         "DEEPSEEK_API_KEY": "",  # 显式空字符串，屏蔽宿主机全局 Key 回退
         "STUDYPILOT_DEEPSEEK_KEY": api_key or "",
         "STUDYPILOT_BUSINESS_SOURCE": business_source,
@@ -398,10 +403,10 @@ class ControlWorker:
             elif kind == "response":
                 rid = msg.get("requestId")
                 with self._lock:
-                    self._results[rid] = msg
                     ev = self._pending.pop(rid, None)
-                if ev is not None:
-                    ev.set()
+                    if ev is not None:
+                        self._results[rid] = msg
+                        ev.set()
         # EOF：进程退出
         self._ready.set()
 
@@ -593,6 +598,8 @@ class ControlWorker:
             if action == "reserve":
                 reservation = self.budget_manager.reserve(Decimal("0.25"), self.session_id)
                 self._budget_reservations.add(reservation)
+                if msg.get("aside") is True:
+                    self._request_evidence[reservation] = {"aside": True}
                 result = {"reservationId": reservation}
             else:
                 reservation = msg.get("reservationId")
@@ -606,6 +613,7 @@ class ControlWorker:
                 elif action == "notSent":
                     self.budget_manager.release_not_sent(reservation, proven_not_sent=True)
                     self._budget_reservations.remove(reservation)
+                    self._request_evidence.pop(reservation, None)
                     result = {}
                 else:
                     raise UpstreamFailed("invalid budget operation")
@@ -630,7 +638,7 @@ class ControlWorker:
                 raise UpstreamFailed("request reservation not bound to worker")
             state = self._request_evidence.setdefault(reservation, {})
             action = msg.get("action")
-            evidence = {"action": action}
+            evidence = {"action": action, **({"aside": True} if state.get("aside") else {})}
             if action == "attempt":
                 if state.get("attempted"):
                     raise UpstreamFailed("duplicate HTTP attempt")
@@ -703,11 +711,12 @@ class ControlWorker:
             raise UpstreamFailed(f"worker stdin write failed: {exc}") from exc
 
         timeout = timeout_seconds if timeout_seconds is not None else self.op_timeout_seconds
-        if not ev.wait(timeout=timeout):
-            with self._lock:
+        ev.wait(timeout=timeout)
+        with self._lock:
+            msg = self._results.pop(rid, None)
+            if msg is None:
                 self._pending.pop(rid, None)
-            raise UpstreamFailed(f"worker op {op} timeout after {timeout}s")
-        msg = self._results.pop(rid)
+                raise UpstreamFailed(f"worker op {op} timeout after {timeout}s")
         if not msg.get("ok"):
             err = msg.get("error") or {}
             raise WorkerOpError(

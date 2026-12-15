@@ -145,6 +145,7 @@ def inspect_assembly(config):
         expected_env.update({
             "DSH_HOME": str(root / "preflight/home"), "HOME": str(root / "preflight/home"),
             "DSH_STUDYPILOT_PROJECTION_DIR": str(root / "preflight/projections"),
+            "STUDYPILOT_HARNESS_ROOT": str(Path(config["harness_root"]).resolve()),
             "DSH_TELEMETRY_DISABLED": "1", "DEEPSEEK_API_KEY": "", "STUDYPILOT_DEEPSEEK_KEY": "",
             "STUDYPILOT_OFFICIAL_TRANSPORT": "1", "STUDYPILOT_OFFICIAL_SESSION": "preflight",
             "STUDYPILOT_OFFICIAL_TASK_PREVIEW": "0", "STUDYPILOT_OFFICIAL_MODEL": "deepseek-flash",

@@ -11,6 +11,8 @@ import {
   createSession as apiCreate,
   getKeyStatus as apiGetKeyStatus,
   listSessions as apiListSessions,
+  listCommands as apiListCommands,
+  executeCommand as apiExecuteCommand,
   resumeSession as apiResume,
   sendRespond as apiRespond,
   sendSteer as apiSteer,
@@ -34,6 +36,10 @@ import {
   type WireEvent,
 } from './floatingAgentClient'
 import type { TaskActionView } from './AgentTaskActionCard.vue'
+import {
+  FALLBACK_SLASH_CATALOG, resolveSlashCommand, type ResolvedSlashCommand,
+} from './slashCommands'
+import type { AgentSystemCardView } from './AgentSystemCard.vue'
 import type { PendingQuestionView } from './AgentQuestionCard.vue'
 import { extractPageContextFromWindow, type PageContextPayload } from './pageContext'
 
@@ -60,10 +66,16 @@ export interface TurnView {
   textContent: string
 }
 
-export interface ChatMessage {
-  role: 'user' | 'assistant'
-  content: string
-  attachments?: AgentAttachment[]
+export type ChatMessage =
+  | { role: 'user'; content: string; skill?: { name: string; args: string }; attachments?: AgentAttachment[] }
+  | { role: 'assistant'; content: string }
+  | ({ role: 'system'; id: number } & AgentSystemCardView)
+
+interface AsideReply {
+  question: string
+  content?: string
+  streaming: boolean
+  error?: string
 }
 
 export type RuntimeMode = 'offline-mock' | 'deepseek-official'
@@ -443,7 +455,12 @@ export const useFloatingAgentStore = defineStore('floatingAgent', () => {
           const summary = e.payload?.summary ?? details?.summary ?? e.payload?.description
           if (typeof summary === 'string') {
             if (stage === 'page-context') lastBoundPageContext.value = summary
-            else compactionNotice.value = summary
+            else {
+              compactionNotice.value = summary
+              // The projector uses the native summary sequence in the event ID.
+              const sourceSeq = /-compact-(\d+)$/.exec(e.eventId)?.[1]
+              addCompactionCard(summary, sourceSeq === undefined ? undefined : Number(sourceSeq))
+            }
           }
         }
         break
@@ -486,7 +503,7 @@ export const useFloatingAgentStore = defineStore('floatingAgent', () => {
     stopRequested.value = true
   }
 
-  function newTurn() {
+  function newTurn({ resetCommands = true } = {}) {
     activeTurn.value = null
     turnText.value = ''
     activeTurnId.value = null
@@ -498,6 +515,8 @@ export const useFloatingAgentStore = defineStore('floatingAgent', () => {
     stopRequested.value = false
     pendingQuestion.value = null
     compactionNotice.value = null
+    shownCompactions.clear()
+    if (resetCommands) resetSlashState()
     taskActions.value = {}
     taskActionBusy.value = {}
   }
@@ -506,10 +525,16 @@ export const useFloatingAgentStore = defineStore('floatingAgent', () => {
     snap: Record<string, unknown>,
     events: WireEvent[],
   ): void {
-    newTurn()
+    newTurn({ resetCommands: false })
     messages.value = []
     const rawUserMsgs = Array.isArray(snap.userMessages)
       ? snap.userMessages as Array<{ messageId?: string; content?: string; afterSequence?: number }> : []
+    function replayUserMessage(content: string): void {
+      const command = resolveSlashCommand(content, slashCommands.value)
+      messages.value.push(command?.def.kind === 'skill'
+        ? { role: 'user', content, skill: { name: command.def.name, args: command.args } }
+        : { role: 'user', content })
+    }
     const seenIds = new Set<string>()
     const legacy: string[] = []
     const anchored: Array<{ content: string; after: number }> = []
@@ -527,7 +552,7 @@ export const useFloatingAgentStore = defineStore('floatingAgent', () => {
     let anchorIdx = 0
     for (const event of events) {
       while (anchorIdx < anchored.length && anchored[anchorIdx]!.after < event.sequence) {
-        messages.value.push({ role: 'user', content: anchored[anchorIdx++]!.content })
+        replayUserMessage(anchored[anchorIdx++]!.content)
       }
       if (event.type === 'TURN_STARTED' && userIdx < legacy.length) {
         messages.value.push({ role: 'user', content: legacy[userIdx++]! })
@@ -535,7 +560,7 @@ export const useFloatingAgentStore = defineStore('floatingAgent', () => {
       applyEvent(event, { replay: true })
     }
     while (userIdx < legacy.length) messages.value.push({ role: 'user', content: legacy[userIdx++]! })
-    while (anchorIdx < anchored.length) messages.value.push({ role: 'user', content: anchored[anchorIdx++]!.content })
+    while (anchorIdx < anchored.length) replayUserMessage(anchored[anchorIdx++]!.content)
   }
 
   // ---------------- 网络状态（R-Z2：真实 API / SSE） ----------------
@@ -546,6 +571,143 @@ export const useFloatingAgentStore = defineStore('floatingAgent', () => {
   let eventStream: EventStreamHandle | null = null
   let sendInFlight = false
   let sessionGen = 0
+  const asideReply = ref<AsideReply | null>(null)
+  const slashError = ref('')
+  const slashCommands = ref(FALLBACK_SLASH_CATALOG)
+  let catalogRequest: { baseUrl: string; promise: Promise<void> } | undefined
+  const exclusiveCommand = ref<symbol>()
+  const commandPending = computed(() => exclusiveCommand.value !== undefined)
+  const shownCompactions = new Set<number>()
+  let nextSystemMessageId = 0
+
+  function addSystemMessage(message: AgentSystemCardView): void {
+    messages.value.push({ ...message, role: 'system', id: nextSystemMessageId++ })
+  }
+
+  function addCompactionCard(content: string, sourceSeq?: number): void {
+    if (sourceSeq !== undefined) {
+      if (shownCompactions.has(sourceSeq)) return
+      shownCompactions.add(sourceSeq)
+    }
+    addSystemMessage({ command: 'compact', title: '上下文压缩', content })
+  }
+
+  function loadSlashCommands(baseUrl = defaultBaseUrl()): Promise<void> {
+    if (catalogRequest?.baseUrl === baseUrl) return catalogRequest.promise
+    slashCommands.value = FALLBACK_SLASH_CATALOG
+    const request = {
+      baseUrl,
+      promise: apiListCommands(baseUrl).then(catalog => {
+        if (catalogRequest === request) slashCommands.value = catalog
+      }).catch(() => {
+        if (catalogRequest === request) catalogRequest = undefined
+      }),
+    }
+    catalogRequest = request
+    return request.promise
+  }
+
+  function dismissAside(): void {
+    asideReply.value = null
+  }
+
+  function resetSlashState(): void {
+    dismissAside()
+    slashError.value = ''
+    exclusiveCommand.value = undefined
+  }
+
+  function dismissSystemMessage(id: number): void {
+    const index = messages.value.findIndex(message => message.role === 'system' && message.id === id)
+    if (index !== -1) messages.value.splice(index, 1)
+  }
+
+  function commandBlockReason({ def, args }: ResolvedSlashCommand): string {
+    if (def.requiresArgs && !args) return `请输入 /${def.name} 的参数。`
+    if (!def.allowWhileWorking && (working.value || sendInFlight || commandPending.value)) {
+      return `当前对话正在工作，请稍后执行 /${def.name}。`
+    }
+    return ''
+  }
+
+  async function executeSlashCommand(command: ResolvedSlashCommand, baseUrl = defaultBaseUrl()): Promise<void> {
+    const { def, args } = command
+    slashError.value = commandBlockReason(command)
+    if (slashError.value) return
+    if (!initialized || activeBaseUrl !== baseUrl) selectService(baseUrl)
+
+    const generation = sessionGen
+    const isSkill = def.kind === 'skill'
+    const exclusive = def.allowWhileWorking ? undefined : Symbol(def.name)
+    if (exclusive) exclusiveCommand.value = exclusive
+    let aside: AsideReply | undefined
+    if (def.name === 'btw') {
+      asideReply.value = { question: args, streaming: true }
+      aside = asideReply.value
+    }
+    let skillMessage: ChatMessage | undefined
+    const previousTurnId = activeTurnId.value
+
+    try {
+      if (!sessionId.value || restorePending.value) await initSession(baseUrl)
+      if (generation !== sessionGen || (aside && aside !== asideReply.value)) return
+      const sid = sessionId.value
+      if (!sid || awaitingAuthorization.value || restorePending.value) throw new Error(lastError.value || '会话暂不可用。')
+      if (!def.allowWhileWorking && working.value) throw new Error(`当前对话正在工作，请稍后执行 /${def.name}。`)
+      const pageContext = isSkill ? getEffectivePageContext() : undefined
+      if (isSkill) {
+        ensureStream(baseUrl)
+        working.value = true
+        endReason.value = null
+        messages.value.push({ role: 'user', content: `/${def.name} ${args}`.trimEnd(), skill: { name: def.name, args } })
+        skillMessage = messages.value[messages.value.length - 1]
+      }
+      const result = await apiExecuteCommand(baseUrl, sid, {
+        command: def.name,
+        args,
+        ...(isSkill ? { messageId: `msg-${crypto.randomUUID()}` } : {}),
+        ...(pageContext && Object.keys(pageContext).length ? { clientContext: pageContext } : {}),
+      })
+      if (generation !== sessionGen || sid !== sessionId.value) return
+      switch (result.resultKind) {
+        case 'aside':
+          if (aside && aside === asideReply.value) {
+            aside.content = result.text
+            aside.streaming = false
+          }
+          break
+        case 'system_card':
+          addSystemMessage({
+            command: def.name, title: result.title,
+            content: [result.summary, result.markdown].filter(Boolean).join('\n\n'),
+          })
+          break
+        case 'compaction':
+          addCompactionCard(result.summary, result.meta?.summarySeq)
+          break
+        case 'skill_turn':
+          if (result.status === 'NO_OP') throw new Error('该技能轮次已提交。')
+          break
+        default:
+          throw new Error('服务返回的命令结果无效。')
+      }
+    } catch (error) {
+      if (generation !== sessionGen) return
+      const message = error instanceof Error ? error.message : String(error)
+      if (skillMessage && activeTurnId.value === previousTurnId) {
+        const index = messages.value.indexOf(skillMessage)
+        if (index !== -1) messages.value.splice(index, 1)
+        working.value = false
+      }
+      if (!aside) slashError.value = message
+      else if (aside === asideReply.value) {
+        aside.streaming = false
+        aside.error = message
+      }
+    } finally {
+      if (exclusive && exclusiveCommand.value === exclusive) exclusiveCommand.value = undefined
+    }
+  }
 
   async function refreshRuntimeSource(baseUrl = defaultBaseUrl()): Promise<void> {
     const sid = sessionId.value
@@ -743,7 +905,7 @@ export const useFloatingAgentStore = defineStore('floatingAgent', () => {
     const content = text.trim()
     const attachments = pendingAttachments.value.slice()
     // 同步 in-flight 守卫：keydown 与表单 submit 双触发时只发一次
-    if ((content.length === 0 && attachments.length === 0) || working.value || sendInFlight || uploadingAttachment.value) return
+    if ((content.length === 0 && attachments.length === 0) || working.value || sendInFlight || commandPending.value || uploadingAttachment.value) return
     sendInFlight = true
     try {
       if (sessionId.value === null || restorePending.value || runtimeMode.value === 'deepseek-official') await initSession(baseUrl)
@@ -1093,6 +1255,7 @@ export const useFloatingAgentStore = defineStore('floatingAgent', () => {
       return
     }
     const myGen = ++sessionGen
+    resetSlashState()
     eventStream?.close()
     eventStream = null
     connState.value = 'connecting'
@@ -1246,6 +1409,15 @@ export const useFloatingAgentStore = defineStore('floatingAgent', () => {
     showHistory,
     lastBoundPageContext,
     compactionNotice,
+    slashCommands,
+    commandPending,
+    loadSlashCommands,
+    executeSlashCommand,
+    commandBlockReason,
+    slashError,
+    asideReply,
+    dismissAside,
+    dismissSystemMessage,
     currentPageContext,
     setPageContext,
     pendingAttachments,

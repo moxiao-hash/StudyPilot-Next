@@ -57,6 +57,7 @@ from app.runtime.errors import (
 )
 from app.runtime.secret_store import DevEphemeralSecretStore, InvalidKeyError
 from app.runtime.sessions import SessionManager
+from app.runtime.slash_commands import COMMANDS, normalize_command
 from app.runtime.trial_budget import TrialBudgetManager
 from app.integration.business_client import (
     JavaBusinessClient,
@@ -601,6 +602,8 @@ def create_app(
             if rec is None:
                 raise UpstreamFailed("request session unavailable")
             _assert_runtime_binding(rec)
+            if evidence.get("aside"):
+                return
             state = rec.extra.setdefault("runtimeEvidence", {"attempts": 0})
             action = evidence["action"]
             if action == "attempt":
@@ -1251,14 +1254,21 @@ def create_app(
             lines.append(f'{prefix}_trips_total{{dependency="{dependency}"}} {breaker["tripsTotal"]}')
         return PlainTextResponse('\n'.join(lines) + '\n', media_type='text/plain; version=0.0.4')
 
+    def _authorize_collection(request: Request) -> str | None:
+        if official_only:
+            return _assert_official_access(request)
+        if require_business_auth or _business_token(request):
+            return _assert_business_session(request)
+        return None
+
+    @app.get("/agent/v1/commands")
+    async def list_commands(request: Request) -> dict:
+        await asyncio.to_thread(_authorize_collection, request)
+        return {"commands": [command.descriptor() for command in COMMANDS]}
+
     @app.get("/agent/v1/sessions")
     async def list_sessions(request: Request) -> JSONResponse:
-        if official_only:
-            business_owner_id = _assert_official_access(request)
-        else:
-            business_owner_id = (
-                _assert_business_session(request) if require_business_auth or _business_token(request) else None
-            )
+        business_owner_id = await asyncio.to_thread(_authorize_collection, request)
         if business_owner_id:
             return JSONResponse({"sessions": manager.list_sessions(business_owner=business_owner_id)})
         if official_only:
@@ -1660,18 +1670,36 @@ def create_app(
             )
         except ValueError as exc:
             return JSONResponse(_envelope(rid, "REJECTED", error={"code": "INVALID_REQUEST", "message": str(exc)}), status_code=400)
+        try:
+            result = await _submit_prompt(sid, config, message_id, display_content, worker_content, clean_context)
+        except WorkerOpError as exc:
+            if exc.op_code == "INVALID_REQUEST":
+                return JSONResponse(_envelope(rid, "REJECTED", error={"code": "INVALID_REQUEST", "message": str(exc)}), status_code=400)
+            return _err_response(rid, _worker_op_error(exc))
+        except RuntimeErrorBase as exc:
+            return _err_response(rid, exc)
+        if result.get("status") == "NO_OP":
+            return JSONResponse(_envelope(rid, "NO_OP", session={"sessionId": sid}))
+        return JSONResponse(_envelope(rid, "ACCEPTED", session={"sessionId": sid}, turn=result.get("turn")))
+
+    def _session_busy(rec) -> bool:
+        with workers_lock:
+            return rec.status in ("RUNNING", "CANCELLING") or inflight_prompts.get(rec.session_id, 0) > 0
+
+    async def _submit_prompt(
+        sid, config, message_id, display_content, worker_content, clean_context, *, idle_only=False,
+    ):
         rec = manager.get(sid)
         if rec is None:
-            return _err_response(rid, NotFound(f"unknown session {sid}"))
+            raise NotFound(f"unknown session {sid}")
         if rec.status == "LOST":
-            if not rec.extra.get('suspendedReason') or rec.stopped:
-                return _err_response(rid, UpstreamFailed(f"session {sid} worker is not running; call resume to restart it"))
-            try:
-                rec = await _restore_session(sid, rec.owner, rec, config)
-            except (NotFound, UpstreamFailed, Conflict, CapacityExhausted, CircuitOpen) as exc:
-                return _err_response(rid, exc)
+            if not rec.extra.get("suspendedReason") or rec.stopped:
+                raise UpstreamFailed(f"session {sid} worker is not running; call resume to restart it")
+            rec = await _restore_session(sid, rec.owner, rec, config)
+        if idle_only and _session_busy(rec):
+            raise WorkerOpError("prompt", "SESSION_BUSY", "当前对话正在工作，请稍后重试。")
         if rec.stopped or rec.status in ("CANCELLING", "CLOSED"):
-            return _err_response(rid, CancelBlocked(f"session {sid} is stopped; new prompts rejected (call resume to continue)"))
+            raise CancelBlocked(f"session {sid} is stopped; new prompts rejected (call resume to continue)")
 
         anchor_sequence = manager.snapshot(sid)["lastSequence"]
         manager.protect(sid)
@@ -1683,40 +1711,163 @@ def create_app(
                 "messageId": message_id,
                 "content": worker_content,
                 **({"clientContext": clean_context} if clean_context is not None else {}),
+                **({"idleOnly": True} if idle_only else {}),
             })
-        except WorkerOpError as exc:
-            if exc.op_code == "INVALID_REQUEST":
-                return JSONResponse(_envelope(rid, "REJECTED", error={"code": "INVALID_REQUEST", "message": str(exc)}), status_code=400)
-            mapped = _worker_op_error(exc)
-            if isinstance(mapped, WorkerOpError):
-                return _err_response(rid, exc)
-            return _err_response(rid, mapped)
-        except (UpstreamFailed, NotFound) as exc:
-            return _err_response(rid, exc)
+            if result.get("status") != "NO_OP":
+                turn = result.get("turn")
+                turn_id = turn.get("turnId") if isinstance(turn, dict) else None
+                manager.record_user_message(
+                    sid, message_id=message_id, content=display_content, turn_id=turn_id,
+                    kind="prompt", client_context=clean_context, after_sequence=anchor_sequence,
+                )
+                manager.mark_running(sid, turn_id=turn_id)
+            return result
         finally:
             manager.unpin(sid)
             with workers_lock:
-                remaining = inflight_prompts.get(sid, 1) - 1
+                remaining = inflight_prompts[sid] - 1
                 if remaining:
                     inflight_prompts[sid] = remaining
                 else:
-                    inflight_prompts.pop(sid, None)
-        status = str(result.get("status") or "ACCEPTED")
-        turn = result.get("turn")
-        if status == "NO_OP":
-            return JSONResponse(_envelope(rid, "NO_OP", session={"sessionId": sid}))
-        turn_id = (turn or {}).get("turnId") if isinstance(turn, dict) else None
-        manager.record_user_message(
-            sid,
-            message_id=message_id,
-            content=display_content,
-            turn_id=turn_id,
-            kind="prompt",
-            client_context=clean_context,
-            after_sequence=anchor_sequence,
-        )
-        manager.mark_running(sid, turn_id=turn_id)
-        return JSONResponse(_envelope(rid, "ACCEPTED", session={"sessionId": sid}, turn=turn))
+                    inflight_prompts.pop(sid)
+
+    def _command_error(code: str, message: str, status: int) -> JSONResponse:
+        return JSONResponse({"code": code, "message": message}, status_code=status)
+
+    async def _system_card(name: str, rec) -> dict:
+        sid = rec.session_id
+        if name == "status":
+            title = "会话状态"
+            summary = "当前对话与模型"
+            source = _runtime_source(rec)
+            items = [
+                {"label": "会话", "value": sid},
+                {"label": "状态", "value": rec.status},
+                {"label": "模型", "value": source["model"] or "未配置"},
+            ]
+        elif name == "context":
+            title = "上下文"
+            with workers_lock:
+                worker = workers.get(sid)
+            details = None
+            if worker is not None and worker.is_alive():
+                # A diagnostic failure should neither trip the shared breaker nor alter the session.
+                try:
+                    details = await asyncio.to_thread(
+                        worker.call, "contextInfo", {"sessionId": sid}, 2.0,
+                    )
+                except UpstreamFailed:
+                    pass
+            if details and "messageCount" in details:
+                summary = "当前模型上下文"
+                items = [{"label": "上下文消息", "value": details["messageCount"]}]
+                if details.get("tokens") is not None:
+                    items.append({"label": "估算 tokens", "value": details["tokens"]})
+            else:
+                summary = "会话中已记录的历史"
+                items = [{"label": "已记录事件", "value": manager.snapshot(sid)["lastSequence"]}]
+        elif name == "cost":
+            title = "费用与额度"
+            source = _runtime_source(rec)
+            items = [{"label": "模型请求次数", "value": source["attempts"]}]
+            summary = "当前会话的模型请求"
+            if source["transport"] == "offline-mock":
+                summary = "离线模式不计费"
+            elif rec.extra.get("mode") == "deepseek-official" and budget_manager is not None:
+                summary = "当前会话请求与服务试用额度"
+                budget = await asyncio.to_thread(budget_manager.get_state)
+                items.extend([
+                    {"label": "试用已用（元）", "value": float(budget.spent_cny)},
+                    {"label": "试用剩余（元）", "value": float(budget.remaining_cny)},
+                ])
+        else:
+            title = "斜杠命令"
+            summary = "可用命令与学习技能"
+            items = [
+                {"label": f"/{command.name}", "value": command.description}
+                for command in COMMANDS
+            ]
+        markdown = "\n".join(f"- **{item['label']}**：{item['value']}" for item in items)
+        return {"ok": True, "command": name, "resultKind": "system_card", "cardKind": name,
+                "title": title, "summary": summary, "items": items, "markdown": markdown}
+
+    @app.post("/agent/v1/sessions/{sid}/commands")
+    async def execute_command(sid: str, request: Request):
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        if not isinstance(body, dict) or not isinstance(body.get("command"), str):
+            return _command_error("INVALID_REQUEST", "请提供命令名称。", 400)
+
+        rec = manager.get(sid)
+        if rec is None:
+            await asyncio.to_thread(_authorize_collection, request)
+            return _command_error("NOT_FOUND", "会话不存在。", 404)
+        command = normalize_command(body["command"])
+        name = command.name if command else ""
+        await asyncio.to_thread(_authorize_session, sid, request)
+        if command is None:
+            label = body["command"].strip().removeprefix("/")
+            return _command_error("UNKNOWN_COMMAND", f"未知命令 /{label}，输入 /help 查看可用命令。", 404)
+
+        args = body.get("args", "")
+        if not isinstance(args, str) or len(args) > 12_000:
+            return _command_error("INVALID_REQUEST", "命令参数必须为不超过 12000 字符的文本。", 400)
+        args = args.strip()
+        if command.requires_arg and not args:
+            return _command_error("INVALID_REQUEST", "请输入旁问内容。", 400)
+        if not command.allow_while_working and _session_busy(rec):
+            return _command_error("SESSION_BUSY", "当前对话正在工作，请稍后重试。", 409)
+        if command.execution == "client":
+            return _command_error("INVALID_REQUEST", "请在 StudyPilot 界面执行此命令。", 400)
+
+        result = {"ok": True, "command": name}
+        try:
+            if command.instructions:
+                message_id = body.get("messageId") or body.get("requestId") or _new_rid()
+                if not isinstance(message_id, str):
+                    return _command_error("INVALID_REQUEST", "messageId 必须为文本。", 400)
+                try:
+                    clean_context = _sanitize_client_context(body.get("clientContext"))
+                except ValueError as exc:
+                    return _command_error("INVALID_REQUEST", str(exc), 400)
+                config = None
+                if rec.extra.get("mode") == "deepseek-official":
+                    config = await asyncio.to_thread(_authorize_session, sid, request, require_key=True)
+                display = f"/{name} {args}".rstrip()
+                content = command.instructions
+                if args:
+                    content += f"\n\n学习者指定的范围：\n{args}"
+                submitted = await _submit_prompt(sid, config, message_id, display, content, clean_context, idle_only=True)
+                return {**result, "resultKind": "skill_turn", "status": submitted.get("status", "ACCEPTED"),
+                        "turn": submitted.get("turn")}
+            if name in ("btw", "compact"):
+                manager.protect(sid)
+                try:
+                    params = {"sessionId": sid}
+                    if name == "btw":
+                        params["args"] = args
+                    worker_result = await _finish_thread(_call_worker, sid, name, params)
+                finally:
+                    manager.unpin(sid)
+                if name == "btw":
+                    return {**result, "resultKind": "aside", "text": worker_result["text"]}
+                if not worker_result["compacted"]:
+                    return {**result, "resultKind": "compaction", "compacted": False,
+                            "summary": "当前对话历史较短，暂无需压缩。"}
+                meta = {key: worker_result[key] for key in ("compactedItems", "tokensBefore", "tokensAfter", "summarySeq")}
+                summary = f"已压缩 {meta['compactedItems']} 条较早历史（约 {worker_result['shadowedTokens']} tokens）。"
+                return {**result, "resultKind": "compaction", "compacted": True, "summary": summary, "meta": meta}
+            return await _system_card(name, rec)
+        except WorkerOpError as exc:
+            if exc.op_code in ("SESSION_BUSY", "INVALID_REQUEST"):
+                return _command_error(exc.op_code, str(exc), 409 if exc.op_code == "SESSION_BUSY" else 400)
+            mapped = _worker_op_error(exc)
+            return _command_error(mapped.code, str(mapped), 404 if isinstance(mapped, NotFound) else 502)
+        except RuntimeErrorBase as exc:
+            status = 503 if isinstance(exc, CircuitOpen) else 409 if isinstance(exc, (Conflict, CancelBlocked)) else 502
+            return _command_error(exc.code, str(exc), status)
 
     @app.post("/agent/v1/sessions/{sid}/steer")
     async def steer(sid: str, request: Request) -> JSONResponse:

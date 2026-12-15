@@ -1,4 +1,5 @@
 import type { PageContextPayload } from './pageContext'
+import { normalizeSlashCatalog, type SlashCommandDefinition } from './slashCommands'
 // M1-Z1 R-Z2：悬浮面板 → Python 管理面网络层。
 // 真实 fetch（会话/prompt/Stop/关闭）+ EventSource（事件订阅、断线按游标续传重连）。
 // 离线 M1：identity 为合成断言（服务端不校验 Java 签名），页面显著标注离线演示。
@@ -398,6 +399,30 @@ export async function fetchRemoteModelsDirect(
     resolvedEndpoint: string
     suggestedBaseUrl: string
   }
+}
+
+export async function listCommands(baseUrl: string): Promise<SlashCommandDefinition[]> {
+  const body = await parseEnvelope(await fetch(`${baseUrl}/commands`, {
+    headers: { ...authHeaders(baseUrl), ...businessHeaders(baseUrl) },
+    redirect: 'error',
+    credentials: 'omit',
+  }))
+  return normalizeSlashCatalog(body.commands)
+}
+
+export type CommandResult =
+  | { resultKind: 'aside'; text: string }
+  | { resultKind: 'system_card'; title: string; summary: string; markdown: string }
+  | { resultKind: 'compaction'; compacted: boolean; summary: string; meta?: { summarySeq: number } }
+  | { resultKind: 'skill_turn'; status: PromptResult['status']; turn?: { turnId: string } }
+
+export async function executeCommand(
+  baseUrl: string,
+  sessionId: string,
+  payload: { command: string; args: string; messageId?: string; clientContext?: PageContextPayload },
+): Promise<CommandResult> {
+  const resp = await postJson(`${baseUrl}/sessions/${encodeURIComponent(sessionId)}/commands`, payload)
+  return (await parseEnvelope(resp)) as CommandResult
 }
 
 export interface SessionSummary {

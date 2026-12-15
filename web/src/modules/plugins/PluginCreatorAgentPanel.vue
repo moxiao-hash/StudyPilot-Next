@@ -70,6 +70,13 @@
           描述你想要的学习工具、数据看板或网页嵌入，Agent 将为你自动设计与构建。
         </p>
 
+        <AgentAsideOverlay
+          v-if="store.asideReply"
+          class="creator-aside"
+          v-bind="store.asideReply"
+          @close="store.dismissAside"
+        />
+
         <!-- Floating rounded chat input box -->
         <form class="composer-box" data-testid="creator-composer-box" @submit.prevent="onSubmit">
           <input
@@ -110,6 +117,18 @@
             </div>
           </div>
 
+          <SlashCommandPopover
+            v-if="showSlashPopover"
+            ref="slashPopover"
+            :items="slashItems"
+            :arg-hint-info="slashArgHint"
+            @select="selectSlashCommand"
+            @dismiss="slashDismissed = true"
+          />
+          <p v-if="store.slashError" class="attachment-error" data-testid="creator-slash-error" role="status">
+            {{ store.slashError }}
+          </p>
+
           <textarea
             ref="composerRef"
             v-model="inputQuery"
@@ -118,7 +137,9 @@
             rows="3"
             placeholder="描述你想创造的插件功能、交互方式或数据源，Enter 发送，Shift+Enter 换行…"
             aria-label="描述你想创造的插件"
-            @keydown.enter="onComposerEnter"
+            @compositionstart="composerComposing = true"
+            @compositionend="composerComposing = false"
+            @keydown="onComposerKeydown"
             @paste="onComposerPaste"
           />
 
@@ -140,9 +161,9 @@
                 class="btn-send-circle"
                 type="submit"
                 data-testid="creator-send-btn"
-                :disabled="(!inputQuery.trim() && store.pendingAttachments.length === 0) || store.uploadingAttachment"
-                aria-label="发送消息"
-                title="发送"
+                :disabled="!hasSlashInput && ((!inputQuery.trim() && store.pendingAttachments.length === 0) || store.uploadingAttachment || store.commandPending)"
+                :aria-label="slashButtonLabel || '发送消息'"
+                :title="slashButtonLabel || '发送'"
               >
                 ↑
               </button>
@@ -154,7 +175,7 @@
                   data-testid="creator-steer-btn"
                   @click="onSteer"
                 >
-                  插话
+                  {{ slashButtonLabel || '插话' }}
                 </button>
                 <button
                   class="btn-stop"
@@ -203,30 +224,32 @@
     <main v-else class="creator-active" data-testid="creator-active-state">
       <div ref="scrollRegion" class="creator-stream-scroll" @scroll="onContentScroll">
         <div class="creator-stream">
-          <div
-            v-for="(msg, idx) in store.messages"
-            :key="idx"
-            class="message-bubble"
-            :class="`msg-${msg.role}`"
-          >
-            <div v-if="msg.attachments && msg.attachments.length > 0" class="msg-attachments">
-              <template v-for="att in msg.attachments" :key="att.attachmentId">
-                <a
-                  v-if="att.isImage"
-                  class="msg-att-image-link"
-                  :href="attachmentUrl(att.previewUrl)"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  <img class="msg-att-image" :src="attachmentUrl(att.previewUrl)" :alt="att.filename" />
-                </a>
-                <span v-else class="msg-att-file">
-                  📎 {{ att.filename }}（{{ formatSize(att.sizeBytes) }}）
-                </span>
+          <template v-for="(msg, idx) in store.messages" :key="msg.role === 'system' ? `system-${msg.id}` : idx">
+            <AgentSystemCard v-if="msg.role === 'system'" :message="msg" @dismiss="store.dismissSystemMessage(msg.id)" />
+            <div v-else class="message-bubble" :class="`msg-${msg.role}`">
+              <div v-if="msg.role === 'user' && msg.attachments?.length" class="msg-attachments">
+                <template v-for="att in msg.attachments" :key="att.attachmentId">
+                  <a
+                    v-if="att.isImage"
+                    class="msg-att-image-link"
+                    :href="attachmentUrl(att.previewUrl)"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    <img class="msg-att-image" :src="attachmentUrl(att.previewUrl)" :alt="att.filename" />
+                  </a>
+                  <span v-else class="msg-att-file">
+                    📎 {{ att.filename }}（{{ formatSize(att.sizeBytes) }}）
+                  </span>
+                </template>
+              </div>
+              <template v-if="msg.role === 'user' && msg.skill">
+                <span class="skill-pill" data-testid="creator-skill-pill">⚡ /{{ msg.skill.name }}</span>
+                <div v-if="msg.skill.args" class="skill-args" data-testid="creator-skill-args">{{ msg.skill.args }}</div>
               </template>
+              <AiMarkdownMessage v-else :content="msg.content" />
             </div>
-            <AiMarkdownMessage :content="msg.content" />
-          </div>
+          </template>
 
           <div
             v-if="store.activeTurn && store.activeTurn.textContent.trim().length > 0"
@@ -282,6 +305,12 @@
 
       <!-- Docked bottom center composer -->
       <footer class="creator-docked-footer">
+        <AgentAsideOverlay
+          v-if="store.asideReply"
+          class="creator-aside"
+          v-bind="store.asideReply"
+          @close="store.dismissAside"
+        />
         <form class="composer-box composer-docked" data-testid="creator-composer-box" @submit.prevent="onSubmit">
           <input
             ref="fileInputRef"
@@ -321,6 +350,18 @@
             </div>
           </div>
 
+          <SlashCommandPopover
+            v-if="showSlashPopover"
+            ref="slashPopover"
+            :items="slashItems"
+            :arg-hint-info="slashArgHint"
+            @select="selectSlashCommand"
+            @dismiss="slashDismissed = true"
+          />
+          <p v-if="store.slashError" class="attachment-error" data-testid="creator-slash-error" role="status">
+            {{ store.slashError }}
+          </p>
+
           <textarea
             ref="composerRef"
             v-model="inputQuery"
@@ -329,7 +370,9 @@
             rows="2"
             placeholder="继续补充需求或修改意见，Enter 发送，Shift+Enter 换行…"
             aria-label="输入消息"
-            @keydown.enter="onComposerEnter"
+            @compositionstart="composerComposing = true"
+            @compositionend="composerComposing = false"
+            @keydown="onComposerKeydown"
             @paste="onComposerPaste"
           />
 
@@ -351,9 +394,9 @@
                 class="btn-send-circle"
                 type="submit"
                 data-testid="creator-send-btn"
-                :disabled="(!inputQuery.trim() && store.pendingAttachments.length === 0) || store.uploadingAttachment"
-                aria-label="发送消息"
-                title="发送"
+                :disabled="!hasSlashInput && ((!inputQuery.trim() && store.pendingAttachments.length === 0) || store.uploadingAttachment || store.commandPending)"
+                :aria-label="slashButtonLabel || '发送消息'"
+                :title="slashButtonLabel || '发送'"
               >
                 ↑
               </button>
@@ -365,7 +408,7 @@
                   data-testid="creator-steer-btn"
                   @click="onSteer"
                 >
-                  插话
+                  {{ slashButtonLabel || '插话' }}
                 </button>
                 <button
                   class="btn-stop"
@@ -388,21 +431,58 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import AiMarkdownMessage from '@/components/AiMarkdownMessage.vue'
+import AgentAsideOverlay from '@/modules/floating-agent/AgentAsideOverlay.vue'
 import AgentQuestionCard from '@/modules/floating-agent/AgentQuestionCard.vue'
+import AgentSystemCard from '@/modules/floating-agent/AgentSystemCard.vue'
 import AgentTaskActionCard from '@/modules/floating-agent/AgentTaskActionCard.vue'
+import SlashCommandPopover from '@/modules/floating-agent/SlashCommandPopover.vue'
 import { defaultBaseUrl, resolveAttachmentUrl } from '@/modules/floating-agent/floatingAgentClient'
 import { useFloatingAgentStore } from '@/modules/floating-agent/floatingAgentStore'
 import { extractPageContextFromRoute } from '@/modules/floating-agent/pageContext'
+import {
+  filterSlashCommands,
+  isSlashInput,
+  parseSlashQuery,
+  resolveSlashCommand,
+  type ResolvedSlashCommand,
+  type SlashCommandDefinition,
+} from '@/modules/floating-agent/slashCommands'
 
 const store = useFloatingAgentStore()
 const route = useRoute()
 
 const inputQuery = ref('')
+const slashPopover = ref<InstanceType<typeof SlashCommandPopover> | null>(null)
+const slashDismissed = ref(false)
+const composerComposing = ref(false)
+const hasSlashInput = computed(() => isSlashInput(inputQuery.value))
+const slashQuery = computed(() => parseSlashQuery(inputQuery.value))
+const resolvedSlash = computed(() => resolveSlashCommand(inputQuery.value, store.slashCommands))
+const slashItems = computed(() => slashQuery.value
+  ? filterSlashCommands(store.slashCommands, slashQuery.value.query)
+  : [])
+const slashArgHint = computed(() => {
+  if (!/^\/\S+[^\S\r\n]/.test(inputQuery.value)) return null
+  const def = resolvedSlash.value?.def
+  return def?.argHint ? { name: def.name, hint: def.argHint, description: def.description } : null
+})
+const showSlashPopover = computed(() =>
+  !slashDismissed.value && !composerComposing.value && !!(slashQuery.value || slashArgHint.value),
+)
+const slashButtonLabel = computed(() => {
+  if (!hasSlashInput.value) return ''
+  return resolvedSlash.value?.def.name === 'btw' ? '旁问' : '执行'
+})
+
+watch(inputQuery, () => {
+  slashDismissed.value = false
+  store.slashError = ''
+}, { flush: 'sync' })
 const composerRef = ref<HTMLTextAreaElement | null>(null)
 const fileInputRef = ref<HTMLInputElement | null>(null)
 const scrollRegion = ref<HTMLElement | null>(null)
 let followLatest = true
-let lastSent = ''
+let lastSent: string | ResolvedSlashCommand = ''
 
 const QUICK_PROMPTS = [
   {
@@ -453,6 +533,8 @@ const isWelcomeState = computed(
     !store.working,
 )
 
+watch(isWelcomeState, () => { composerComposing.value = false })
+
 const workingStatusLabel = computed(() => '正在思考与构建…')
 
 const canRetry = computed(() => {
@@ -490,9 +572,51 @@ async function applyPrompt(prompt: string) {
   composerRef.value?.focus()
 }
 
+function selectSlashCommand(def: SlashCommandDefinition) {
+  void applyPrompt(`/${def.name} `)
+}
+
+function handleSlashInput(): boolean {
+  if (!hasSlashInput.value) return false
+  const command = resolvedSlash.value
+  const error = command ? store.commandBlockReason(command) : '未知命令，输入 /help 查看可用命令。'
+  if (!command || error) {
+    slashDismissed.value = true
+    store.slashError = error
+    return true
+  }
+
+  inputQuery.value = ''
+  if (command.def.clientOnly) {
+    switch (command.def.name) {
+      case 'clear':
+        void onNewSession()
+        break
+      case 'resume':
+        void store.toggleHistory()
+        break
+      case 'file':
+        triggerFilePicker()
+        break
+      case 'stop':
+        void store.requestStop()
+        break
+      default:
+        store.slashError = '此命令暂不可用。'
+    }
+  } else {
+    followLatest = true
+    store.setPageContext(buildContext())
+    if (command.def.kind === 'skill') lastSent = command
+    void store.executeSlashCommand(command)
+  }
+  return true
+}
+
 async function onSubmit() {
+  if (composerComposing.value || handleSlashInput()) return
   const text = inputQuery.value.trim()
-  if ((!text && store.pendingAttachments.length === 0) || store.uploadingAttachment) return
+  if ((!text && store.pendingAttachments.length === 0) || store.working || store.uploadingAttachment || store.commandPending) return
   lastSent = text || '请查看我上传的附件。'
   inputQuery.value = ''
   followLatest = true
@@ -501,20 +625,27 @@ async function onSubmit() {
 }
 
 async function onSteer() {
+  if (composerComposing.value || handleSlashInput()) return
   const text = inputQuery.value.trim()
-  if (!text) return
+  if (!text || !store.working) return
   inputQuery.value = ''
   await store.steerUserMessage(text)
 }
 
-function onComposerEnter(event: KeyboardEvent) {
-  if (event.shiftKey || event.isComposing) return
-  event.preventDefault()
-  if (store.working) {
-    if (inputQuery.value.trim()) void onSteer()
-  } else {
-    void onSubmit()
+function onComposerKeydown(event: KeyboardEvent) {
+  if (composerComposing.value || event.isComposing || event.keyCode === 229) return
+  const enter = event.key === 'Enter'
+  if (!(enter && event.shiftKey) && slashPopover.value?.handleKeydown(event)) {
+    event.preventDefault()
+    event.stopPropagation()
+    return
   }
+  if (event.key === 'Escape' && store.asideReply) store.dismissAside()
+  if (!enter || event.shiftKey) return
+
+  event.preventDefault()
+  if (store.working) void onSteer()
+  else void onSubmit()
 }
 
 function triggerFilePicker() {
@@ -553,7 +684,8 @@ async function onRetry() {
   store.lastError = null
   if (lastSent) {
     store.setPageContext(buildContext())
-    await store.sendUserMessage(lastSent)
+    if (typeof lastSent === 'string') await store.sendUserMessage(lastSent)
+    else await store.executeSlashCommand(lastSent)
   } else {
     await store.initSession()
   }
@@ -584,6 +716,7 @@ watch(
 onMounted(() => {
   store.setPageContext(buildContext())
   void store.initSession()
+  void store.loadSlashCommands()
 })
 </script>
 
@@ -731,6 +864,7 @@ onMounted(() => {
 
 /* Floating Rounded Composer */
 .composer-box {
+  position: relative;
   max-width: 720px;
   width: 100%;
   min-height: 124px;
@@ -742,6 +876,21 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
+  text-align: left;
+}
+
+.composer-box :deep(.slash-popover) {
+  position: absolute;
+  z-index: 2;
+  inset-inline: 16px;
+  bottom: 100%;
+}
+
+.creator-aside {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto 8px;
   text-align: left;
 }
 
@@ -935,6 +1084,21 @@ onMounted(() => {
   max-width: 82%;
   background: var(--accent, #2563eb);
   color: #ffffff;
+}
+
+.skill-pill {
+  display: inline-block;
+  border-radius: 999px;
+  padding: 2px 7px;
+  background: #eef2ff;
+  color: #4338ca;
+  font: 600 11px/1.4 ui-monospace, monospace;
+}
+
+.skill-args {
+  margin-top: 4px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .msg-assistant {

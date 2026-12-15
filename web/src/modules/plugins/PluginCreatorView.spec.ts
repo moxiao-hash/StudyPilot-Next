@@ -1,8 +1,12 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { reactive } from 'vue'
 import PluginCreatorView from './PluginCreatorView.vue'
+import type { ChatMessage } from '@/modules/floating-agent/floatingAgentStore'
+import { FALLBACK_SLASH_CATALOG, type ResolvedSlashCommand } from '@/modules/floating-agent/slashCommands'
+
+enableAutoUnmount(afterEach)
 
 const mockStore = reactive({
   open: false,
@@ -14,7 +18,7 @@ const mockStore = reactive({
     { sessionId: 'sess-1', title: '单词闪卡插件' },
     { sessionId: 'sess-2', title: '番茄钟插件' },
   ],
-  messages: [] as Array<{ role: 'user' | 'assistant'; content: string; attachments?: any[] }>,
+  messages: [] as ChatMessage[],
   activeTurn: null as null | { textContent: string; statusText?: string },
   pendingQuestion: null as any,
   questionSubmitting: false,
@@ -24,6 +28,28 @@ const mockStore = reactive({
   pendingAttachments: [] as any[],
   uploadingAttachment: false,
   attachmentError: null as string | null,
+  slashCommands: FALLBACK_SLASH_CATALOG,
+  slashError: '',
+  commandPending: false,
+  asideReply: null as { question: string; content: string; streaming: boolean } | null,
+  loadSlashCommands: vi.fn(async () => {}),
+  commandBlockReason: vi.fn(({ def, args }: ResolvedSlashCommand) => {
+    if (def.requiresArgs && !args) return `请输入 /${def.name} 的参数。`
+    return mockStore.working && !def.allowWhileWorking ? `请稍后执行 /${def.name}。` : ''
+  }),
+  executeSlashCommand: vi.fn(async ({ def, args }: ResolvedSlashCommand) => {
+    if (def.name === 'btw') {
+      mockStore.asideReply = { question: args, content: '旁问答复', streaming: false }
+    } else if (def.kind === 'skill') {
+      mockStore.messages.push({ role: 'user', content: `/${def.name} ${args}`, skill: { name: def.name, args } })
+    } else {
+      mockStore.messages.push({ role: 'system', id: mockStore.messages.length, command: def.name, content: '命令结果' })
+    }
+  }),
+  dismissAside: vi.fn(() => { mockStore.asideReply = null }),
+  dismissSystemMessage: vi.fn((id: number) => {
+    mockStore.messages = mockStore.messages.filter(msg => msg.role !== 'system' || msg.id !== id)
+  }),
   initSession: vi.fn(async () => {}),
   setPageContext: vi.fn(),
   toggleHistory: vi.fn(() => {
@@ -81,6 +107,8 @@ describe('PluginCreatorView', () => {
     mockStore.pendingQuestion = null
     mockStore.lastError = null
     mockStore.pendingAttachments = []
+    mockStore.asideReply = null
+    mockStore.slashError = ''
     vi.clearAllMocks()
   })
 
@@ -110,8 +138,6 @@ describe('PluginCreatorView', () => {
     expect(wrapper.find('[data-testid="creator-composer"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="creator-quick-pills"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="creator-starter-cards"]').exists()).toBe(true)
-
-    wrapper.unmount()
   })
 
   it('fills composer and focuses it when clicking a quick-prompt pill', async () => {
@@ -125,8 +151,6 @@ describe('PluginCreatorView', () => {
     const composer = wrapper.find('[data-testid="creator-composer"]').element as HTMLTextAreaElement
     expect(composer.value).toContain('单词闪卡')
     expect(document.activeElement).toBe(composer)
-
-    wrapper.unmount()
   })
 
   it('sends a message via useFloatingAgentStore and switches to active conversation view', async () => {
@@ -142,8 +166,6 @@ describe('PluginCreatorView', () => {
     expect(wrapper.find('[data-testid="creator-active-state"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="creator-welcome-state"]').exists()).toBe(false)
     expect(wrapper.text()).toContain('帮我做一个番茄钟插件')
-
-    wrapper.unmount()
   })
 
   it('supports history drawer toggle, session switch, and new session', async () => {
@@ -162,7 +184,138 @@ describe('PluginCreatorView', () => {
     await wrapper.find('[data-testid="creator-new-session-btn"]').trigger('click')
     expect(mockStore.startNewSession).toHaveBeenCalledTimes(1)
     expect(wrapper.find('[data-testid="creator-welcome-state"]').exists()).toBe(true)
+  })
+  it('loads the catalog and shows commands and skills from the fallback in welcome mode', async () => {
+    const wrapper = await mountCreator()
+    expect(mockStore.loadSlashCommands).toHaveBeenCalledOnce()
+    expect(wrapper.find('[data-testid="creator-welcome-state"]').exists()).toBe(true)
 
-    wrapper.unmount()
+    await wrapper.get('[data-testid="creator-composer"]').setValue('/')
+
+    const popover = wrapper.get('[data-testid="slash-popover"]')
+    expect(popover.findAll('[data-testid="slash-group-label"]').map(group => group.text())).toEqual(['命令', '技能'])
+  })
+
+  it('filters by Chinese alias and selects by keyboard after IME composition', async () => {
+    const wrapper = await mountCreator()
+    const composer = wrapper.get<HTMLTextAreaElement>('[data-testid="creator-composer"]')
+    await composer.setValue('/')
+    await composer.trigger('compositionstart')
+    await composer.trigger('keydown', { key: 'Enter', isComposing: true })
+    expect(composer.element.value).toBe('/')
+    expect(wrapper.find('[data-testid="slash-popover"]').exists()).toBe(false)
+    await composer.trigger('compositionend')
+
+    await composer.setValue('/错题')
+    expect(wrapper.findAll('[data-testid="slash-item"]').map(item => item.text())).toEqual([expect.stringContaining('/review-wrong')])
+    await composer.trigger('keydown', { key: 'Tab' })
+    await composer.trigger('keydown', { key: 'Enter' })
+    expect(composer.element.value).toBe('/review-wrong ')
+    expect(mockStore.executeSlashCommand).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-testid="slash-arg-hint"]').text()).toContain('[范围]')
+    await composer.setValue('/review-wrong 数学')
+    await composer.trigger('keydown', { key: 'Enter' })
+    expect(wrapper.get('[data-testid="creator-skill-pill"]').text()).toBe('⚡ /review-wrong')
+    expect(wrapper.get('[data-testid="creator-skill-args"]').text()).toBe('数学')
+  })
+
+  it.each([false, true])('shows and dismisses a side reply with working=%s', async (working) => {
+    mockStore.working = working
+    const wrapper = await mountCreator()
+    const composer = wrapper.get('[data-testid="creator-composer"]')
+    await composer.setValue('/旁问 现在到哪了')
+    if (working) {
+      const button = wrapper.get('[data-testid="creator-steer-btn"]')
+      expect(button.text()).toBe('旁问')
+      await button.trigger('click')
+    } else {
+      await composer.trigger('keydown', { key: 'Enter' })
+    }
+
+    expect(mockStore.setPageContext).toHaveBeenCalledTimes(2)
+    expect(mockStore.setPageContext.mock.invocationCallOrder[1]).toBeLessThan(mockStore.executeSlashCommand.mock.invocationCallOrder[0])
+    expect(mockStore.executeSlashCommand).toHaveBeenCalledWith(expect.objectContaining({
+      def: expect.objectContaining({ name: 'btw' }),
+      args: '现在到哪了',
+    }))
+    expect(mockStore.steerUserMessage).not.toHaveBeenCalled()
+    expect(mockStore.sendUserMessage).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-testid="agent-aside-overlay"]').text()).toContain('旁问答复')
+    await wrapper.get('[data-testid="agent-aside-close"]').trigger('click')
+    expect(wrapper.find('[data-testid="agent-aside-overlay"]').exists()).toBe(false)
+  })
+
+  it('shows dismissible system results and completes commands in the docked composer', async () => {
+    const wrapper = await mountCreator()
+    await wrapper.get('[data-testid="creator-composer"]').setValue('/help')
+    await wrapper.get('[data-testid="creator-composer-box"]').trigger('submit')
+
+    const docked = wrapper.get('[data-testid="creator-active-state"] .composer-docked')
+    const composer = docked.get('[data-testid="creator-composer"]')
+    await composer.setValue('/')
+    expect(docked.find('[data-testid="slash-popover"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="agent-system-card"]').text()).toContain('/help')
+
+    mockStore.working = true
+    await composer.setValue('/状态')
+    const executeButton = docked.get('[data-testid="creator-steer-btn"]')
+    expect(executeButton.text()).toBe('执行')
+    await executeButton.trigger('click')
+    const cards = wrapper.findAll('[data-testid="agent-system-card"]')
+    expect(cards.map(card => card.text())).toEqual([expect.stringContaining('/help'), expect.stringContaining('/status')])
+    await cards[0].get('[data-testid="agent-system-card-close"]').trigger('click')
+    expect(wrapper.get('[data-testid="agent-system-card"]').text()).toContain('/status')
+  })
+
+  it.each([
+    ['/clear', 'startNewSession'],
+    ['/resume', 'toggleHistory'],
+    ['/stop', 'requestStop'],
+  ] as const)('dispatches %s to the client action', async (command, action) => {
+    const wrapper = await mountCreator()
+    await wrapper.get('[data-testid="creator-composer"]').setValue(command)
+    await wrapper.get('[data-testid="creator-composer-box"]').trigger('submit')
+
+    expect(mockStore[action]).toHaveBeenCalledOnce()
+    expect(mockStore.executeSlashCommand).not.toHaveBeenCalled()
+    expect(mockStore.sendUserMessage).not.toHaveBeenCalled()
+  })
+
+  it('opens the attachment picker for /file', async () => {
+    const wrapper = await mountCreator()
+    const click = vi.spyOn(wrapper.get<HTMLInputElement>('[data-testid="creator-file-input"]').element, 'click')
+    await wrapper.get('[data-testid="creator-composer"]').setValue('/file')
+    await wrapper.get('[data-testid="creator-composer-box"]').trigger('submit')
+    expect(click).toHaveBeenCalledOnce()
+    expect(mockStore.executeSlashCommand).not.toHaveBeenCalled()
+  })
+
+  it.each(['/compact', '/未知命令'])('blocks %s from steering while working', async (command) => {
+    mockStore.working = true
+    const wrapper = await mountCreator()
+    const composer = wrapper.get<HTMLTextAreaElement>('[data-testid="creator-composer"]')
+    await composer.setValue(command)
+    await wrapper.get('[data-testid="creator-steer-btn"]').trigger('click')
+    expect(wrapper.get('[data-testid="creator-slash-error"]').text()).toBeTruthy()
+    expect(composer.element.value).toBe(command)
+    expect(mockStore.steerUserMessage).not.toHaveBeenCalled()
+    expect(mockStore.executeSlashCommand).not.toHaveBeenCalled()
+  })
+
+  it('retries the last chat message after a control command and a side reply', async () => {
+    const wrapper = await mountCreator()
+    const submit = async (text: string) => {
+      await wrapper.get('[data-testid="creator-composer"]').setValue(text)
+      await wrapper.get('[data-testid="creator-composer-box"]').trigger('submit')
+    }
+    await submit('创建闪卡')
+    await submit('/resume')
+    await submit('/help')
+    await submit('/btw 进度如何')
+    mockStore.lastError = '连接中断'
+    await flushPromises()
+    await wrapper.get('[data-testid="creator-retry-btn"]').trigger('click')
+
+    expect(mockStore.sendUserMessage.mock.calls).toEqual([['创建闪卡'], ['创建闪卡']])
   })
 })

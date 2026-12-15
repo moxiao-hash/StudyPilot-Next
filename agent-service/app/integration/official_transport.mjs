@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
@@ -6,6 +7,12 @@ import { fileURLToPath } from 'node:url'
 const ATTACHMENTS_ROOT = process.env.STUDYPILOT_AGENT_ATTACHMENTS_DIR
   || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../.runtime/attachments')
 const IMG_MARKER_RE = /\[\[SP_IMG:([A-Za-z0-9_-]+)\/([A-Za-z0-9_-]+)\]\]/g
+
+// DSH 0.1.6-alpha.2 forwards sessionId but has no adapter header extension.
+const btwScope = new AsyncLocalStorage()
+export function withBtwHeaders(headers, operation) {
+  return btwScope.run(headers, operation)
+}
 
 const pending = new Map()
 const MAX_BODY_BYTES = 48_000
@@ -252,6 +259,11 @@ function validate(input, init, endpoint, sessionId, allowCompaction, allowedTool
   const allowedBodyKeys = ['model', 'messages', 'stream', 'stream_options', 'thinking', 'max_tokens', 'tools', 'temperature', 'stop']
   if (allowThinking) allowedBodyKeys.push('reasoning_effort')
   keys(body, allowedBodyKeys)
+  const btw = headers.has('x-deepseek-harness-btw')
+  if (btw && (headers.get('x-deepseek-harness-btw') !== '1' || sid !== sessionId
+    || body.tools !== undefined || headers.has('x-deepseek-harness-compact'))) {
+    throw Error('auxiliary aside blocked')
+  }
   if (body.model !== allowedModel || body.stream !== true || !Number.isInteger(body.max_tokens) || body.max_tokens < 1 || body.max_tokens > maxOutputTokens) throw Error('official model/output bound rejected')
   if (body.stream_options !== undefined) {
     keys(body.stream_options, ['include_usage'])
@@ -307,6 +319,7 @@ function validate(input, init, endpoint, sessionId, allowCompaction, allowedTool
   }
   if (body.temperature !== undefined && (typeof body.temperature !== 'number' || !Number.isFinite(body.temperature) || body.temperature < 0 || body.temperature > 2)) throw Error('invalid temperature')
   if (body.stop !== undefined && !(typeof body.stop === 'string' || Array.isArray(body.stop) && body.stop.length <= 16 && body.stop.every(s => typeof s === 'string'))) throw Error('invalid stop')
+  return btw
 }
 
 export function createGuardedFetch({
@@ -325,8 +338,17 @@ export function createGuardedFetch({
     }
   }
   return async (input, init) => {
+    const scopedHeaders = btwScope.getStore()
+    if (scopedHeaders) {
+      const headers = new Headers(init?.headers)
+      if (!headers.has('x-deepseek-harness-btw')) {
+        headers.set('x-deepseek-harness-btw', scopedHeaders['x-deepseek-harness-btw'])
+      }
+      init = { ...init, headers }
+    }
+    let btw
     try {
-      validate(input, init, endpoint, sessionId, allowCompaction, allowedTools, {
+      btw = validate(input, init, endpoint, sessionId, allowCompaction, allowedTools, {
         allowedModel, maxOutputTokens, allowThinking, maxBodyBytes,
       })
     } catch (error) {
@@ -335,7 +357,7 @@ export function createGuardedFetch({
     }
     if (!apiKey) throw Error('official key missing')
     init.signal?.throwIfAborted()
-    const { reservationId } = await rpc('reserve', {})
+    const { reservationId } = await rpc('reserve', btw ? { aside: true } : {})
     if (!reservationId) throw Error('official reservation missing')
     if (init.signal?.aborted) {
       await rpc('notSent', { reservationId })
@@ -394,7 +416,7 @@ export function createGuardedFetch({
     }
     let bytes = 0, line = '', usage, usages = 0, done = false, invalid = false, terminal = false
     const decoder = new TextDecoder()
-    const toolNameMapper = createInboundToolNameMapper(allowedTools)
+    const toolNameMapper = createInboundToolNameMapper(btw ? new Set() : allowedTools)
     const mappedLines = []
     const consume = text => {
       line += text

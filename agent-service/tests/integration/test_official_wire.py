@@ -446,3 +446,47 @@ def test_governed_online_preview_uses_harness_tool_and_requires_java_decision(tm
         assert client.post(path, headers={'Authorization': 'Bearer invalid'}).status_code == 401
         assert client.post(path).json()['status'] == 'REJECTED'
         assert [call.args[1].rsplit('/', 1)[1] for call in business._request.call_args_list] == ['preview', 'reject']
+
+
+def test_slash_btw_pays_budget_without_mutating_session(client, fake_wire):
+    from tests.api.test_slash_commands import command
+
+    sid = create(client)
+    prompt(client, sid, "wire-slash-main", "主线主题是 Java 泛型。")
+    assert wait_turn(client, sid)["payload"]["ok"]
+    manager = client.app.state.manager
+    session_dir = manager.state_dir / sid
+    tracked_files = [session_dir / "state.json", session_dir / "events.jsonl"]
+    before = {path: path.read_bytes() for path in tracked_files}
+    budget = client.app.state.budget_manager
+    spent = budget.get_state().spent_cny
+    response = command(client, sid, "btw", args="三十分钟有哪些练习？")
+    assert response.status_code == 200, response.text
+    assert "30 分钟" in response.json()["text"]
+    assert {path: path.read_bytes() for path in tracked_files} == before
+    request = fake_wire.requests[-1]
+    assert "tools" not in request["body"]
+    assert "x-deepseek-harness-btw" not in request["headers"]
+    messages = request["body"]["messages"]
+    assert messages[0]["role"] == "system"
+    assert any("主线主题是 Java 泛型。" in message["content"] for message in messages)
+    assert "三十分钟有哪些练习？" in messages[-1]["content"]
+    state = budget.get_state()
+    assert state.dispatches == len(fake_wire.requests) == 2
+    assert state.spent_cny > spent and state.reserved_cny == 0
+    prompt(client, sid, "wire-slash-after", "继续主线")
+    assert wait_turn(client, sid, 2)["payload"]["ok"]
+    assert "三十分钟有哪些练习？" not in json.dumps(fake_wire.requests[-1]["body"], ensure_ascii=False)
+
+
+def test_slash_routes_use_official_session_authorization(client, fake_wire):
+    sid = create(client)
+    assert client.get("/agent/v1/commands").status_code == 200
+    denied = {"Authorization": "Bearer invalid"}
+    assert client.get("/agent/v1/commands", headers=denied).status_code == (
+        client.get("/agent/v1/sessions", headers=denied).status_code
+    )
+    response = client.post(f"/agent/v1/sessions/{sid}/commands",
+                           headers=denied, json={"command": "btw", "args": "hello"})
+    assert response.status_code == 401
+    assert fake_wire.requests == []
