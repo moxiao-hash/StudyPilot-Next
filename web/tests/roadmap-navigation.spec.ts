@@ -290,7 +290,7 @@ describe('roadmap-first navigation', () => {
     expect(groupLinks(1)).toEqual([
       '/roadmap', '/today', '/materials', '/wrong-questions', '/mastery',
     ])
-    expect(groupLinks(2)).toEqual(['/plugins'])
+    expect(groupLinks(2)).toEqual(['/plugins', '/plugins/create'])
     expect(groupLinks(3)).toEqual(['/activity', '/assistant/health'])
     expect(wrapper.find('a[href="/workspaces"]').exists()).toBe(false)
     expect(wrapper.find('a[href="/knowledge"]').exists()).toBe(false)

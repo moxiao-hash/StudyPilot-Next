@@ -24,7 +24,7 @@ describe('StudyPilot H02 Capability Consumer Verification (ZCode Owner)', () => 
         .map((r) => r.name)
         .filter((n): n is string => typeof n === 'string');
       const uniqueNames = new Set(namedRoutes);
-      expect(uniqueNames.size).toBe(36);
+      expect(uniqueNames.size).toBe(37);
 
       // Verify specific core routes exist
       expect(uniqueNames.has('login')).toBe(true);
