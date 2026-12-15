@@ -1,6 +1,18 @@
 <template>
   <section class="plugin-host">
-    <RouterLink :to="{ name: 'plugins' }">← 返回插件中心</RouterLink>
+    <header class="plugin-host-header">
+      <div class="host-identity">
+        <RouterLink class="btn btn-secondary btn-sm" :to="{ name: 'plugins' }">← 返回插件中心</RouterLink>
+        <div class="host-title">
+          <h1>{{ plugin?.name ?? '插件页面' }}</h1>
+          <span v-if="plugin" class="badge" :class="statusInfo[plugin.status].badge">
+            {{ statusInfo[plugin.status].label }}
+          </span>
+        </div>
+      </div>
+      <a v-if="externalUrl" class="btn btn-secondary btn-sm" :href="externalUrl"
+        target="_blank" rel="noopener noreferrer">在新标签页打开 ↗</a>
+    </header>
     <p v-if="loading" role="status">正在加载插件…</p>
     <p v-else-if="error" role="alert">{{ error }}</p>
     <iframe
@@ -24,14 +36,23 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { isHttpsEmbed, pluginsApi, type PluginMethod } from '@/services/current/plugins'
+import { isHttpsEmbed, pluginsApi, type PluginMethod, type PluginStatus } from '@/services/current/plugins'
 import { describeError } from '@/services/http'
 import { useAuthStore } from '@/stores/auth'
+import { usePluginsStore } from '@/stores/plugins'
 
 const route = useRoute()
 const auth = useAuthStore()
+const store = usePluginsStore()
+const plugin = computed(() => store.plugins.find(({ id }) => id === route.params.pluginId))
+const statusInfo: Record<PluginStatus, { label: string; badge: string }> = {
+  ENABLED: { label: '已启用', badge: 'badge-success' },
+  PENDING_APPROVAL: { label: '待审批', badge: 'badge-warning' },
+  DISABLED: { label: '已停用', badge: 'badge-neutral' },
+  FAILED: { label: '校验失败', badge: 'badge-danger' },
+}
 const iframeRef = ref<HTMLIFrameElement | null>(null)
 const sandboxHtml = ref('')
 const externalUrl = ref('')
@@ -113,6 +134,7 @@ watch(() => [route.params.pluginId, auth.user?.id] as const, async ([id, owner],
     error.value = '插件不存在'
     return
   }
+  if (!plugin.value) void store.loadPlugins()
   try {
     const frontend = await pluginsApi.frontend(id)
     if (!current) return
@@ -195,7 +217,40 @@ onUnmounted(() => window.removeEventListener('message', onMessage))
 <style scoped>
 .plugin-host {
   display: grid;
-  gap: 16px;
+  gap: 12px;
+  padding: 20px 24px;
+}
+
+.plugin-host-header, .host-identity, .host-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.plugin-host-header {
+  justify-content: space-between;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+}
+
+.host-title h1 {
+  font-size: 18px;
+  overflow-wrap: anywhere;
+}
+
+.plugin-host > p {
+  margin: 0;
+}
+
+.plugin-host > [role="alert"] {
+  color: var(--color-danger);
+}
+
+@media (max-width: 640px) {
+  .plugin-host { padding: 12px; }
 }
 
 .plugin-host iframe {
