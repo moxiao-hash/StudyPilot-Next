@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>番茄钟专注记录</title>
+  <style>
+    :root { font: 1rem system-ui, sans-serif; color: #261d19; background: #fbf5ef; }
+    body { max-width: 44rem; margin: 2rem auto; padding: 0 1rem; }
+    h1 { margin-bottom: .5rem; }
+    form, li { background: #fff; border: 1px solid #e8dcd3; border-radius: .6rem; padding: 1rem; }
+    form { display: grid; gap: .75rem; }
+    label { display: grid; gap: .25rem; }
+    input, button { font: inherit; border: 1px solid #b69b8e; border-radius: .35rem; padding: .5rem; }
+    button { background: #fff; color: inherit; cursor: pointer; }
+    button[type="submit"] { background: #963a28; color: #fff; justify-self: start; }
+    ul { list-style: none; padding: 0; }
+    li { display: flex; justify-content: space-between; align-items: center; gap: .75rem; margin: .5rem 0; }
+    li span { overflow-wrap: anywhere; }
+    #message { color: #963a28; }
+  </style>
+</head>
+<body>
+  <h1>番茄钟专注记录</h1>
+  <p id="stats" aria-live="polite"></p>
+  <form id="session">
+    <label>专注主题 <input name="topic" maxlength="120" required></label>
+    <label>专注分钟数 <input name="durationMinutes" type="number" min="1" max="1440" value="25" required></label>
+    <label>备注 <input name="note" maxlength="500"></label>
+    <button type="submit">记录已完成的专注</button>
+  </form>
+  <p id="message" role="alert"></p>
+  <h2>最近的专注记录</h2>
+  <ul id="sessions"></ul>
+  <script>
+    const form = document.querySelector('#session')
+    const message = document.querySelector('#message')
+    const list = document.querySelector('#sessions')
+
+    async function invoke(method, path, payload) {
+      const result = await window.StudyPilotPlugin.invoke(method, path, payload)
+      if (result.status < 200 || result.status >= 300) {
+        throw new Error(result.body?.error || '操作失败')
+      }
+      return result.body
+    }
+
+    async function refresh() {
+      const [{ sessions }, stats] = await Promise.all([
+        invoke('GET', '/sessions', {}),
+        invoke('GET', '/stats', {}),
+      ])
+      document.querySelector('#stats').textContent =
+        `累计 ${stats.totalSessions} 次 · ${stats.totalMinutes} 分钟`
+      list.replaceChildren()
+      if (!sessions.length) {
+        const empty = document.createElement('li')
+        empty.textContent = '暂无专注记录'
+        list.append(empty)
+      }
+      for (const session of sessions) {
+        const item = document.createElement('li')
+        const detail = document.createElement('span')
+        const completed = new Date(session.completedAt).toLocaleString('zh-CN')
+        detail.textContent = [session.topic, `${session.durationMinutes} 分钟`, completed, session.note]
+          .filter(Boolean).join(' · ')
+        const remove = document.createElement('button')
+        remove.textContent = '删除'
+        remove.setAttribute('aria-label', `删除「${session.topic}」的专注记录`)
+        remove.addEventListener('click', () => run(remove, () =>
+          invoke('DELETE', '/sessions/delete', { id: session.id })))
+        item.append(detail, remove)
+        list.append(item)
+      }
+    }
+
+    async function run(button, operation) {
+      message.textContent = ''
+      if (button) button.disabled = true
+      try {
+        if (operation) await operation()
+        await refresh()
+      } catch (error) {
+        message.textContent = error.message
+      } finally {
+        if (button) button.disabled = false
+      }
+    }
+
+    form.addEventListener('submit', (event) => {
+      event.preventDefault()
+      const data = new FormData(form)
+      void run(form.querySelector('button'), async () => {
+        await invoke('POST', '/sessions', {
+          topic: data.get('topic'),
+          durationMinutes: Number(data.get('durationMinutes')),
+          note: data.get('note'),
+        })
+        form.reset()
+      })
+    })
+    void run()
+  </script>
+</body>
+</html>
