@@ -28,6 +28,7 @@ async function mountManager() {
     history: createMemoryHistory(),
     routes: [
       { path: '/plugins', name: 'plugins', component: PluginManagerView },
+      { path: '/plugins/create', name: 'plugin-creator', component: { template: '<div />' } },
       { path: '/plugins/:pluginId/view', name: 'plugin-view', component: { template: '<div />' } },
     ],
   })
@@ -69,17 +70,21 @@ describe('PluginManagerView', () => {
     expect(wrapper.get('.page-header .page-title').text()).toBe('插件中心')
     expect(wrapper.findAll('.page > section').map((section) => section.attributes('aria-labelledby')))
       .toEqual(['plugins-title', 'core-title'])
+    expect(wrapper.get('.page-header a').attributes('href')).toBe('/plugins/create')
+    expect(wrapper.get('.page-header a').text()).toBe('✨ 创造模式')
+    expect(button('开发者导入').exists()).toBe(true)
     const empty = wrapper.get('.card.empty-state')
-    expect(empty.findAll('ol li').map((step) => step.text()))
-      .toEqual(['安装校验', '审批启用', '侧边栏独立运行'])
-    expect(empty.findAll('button')).toHaveLength(2)
-    await button('安装单词闪卡').trigger('click')
+    expect(empty.get('h3').text()).toBe('还未安装插件')
+    expect(empty.get('a').attributes('href')).toBe('/plugins/create')
+    expect(empty.get('a').text()).toBe('✨ 进入创造模式')
+    expect(empty.findAll('button')).toHaveLength(1)
+    await empty.get('button').trigger('click')
     await flushPromises()
     expect(pluginsApi.installExample).toHaveBeenCalledTimes(1)
     expect(wrapper.get('.install-notice').text()).toContain('点击「审批」')
     expect(button('单词闪卡已安装').element.disabled).toBe(true)
     expect(wrapper.get('.plugin-card .badge-warning').text()).toBe('待审批')
-    expect(wrapper.get('a').text()).toBe('预览')
+    expect(wrapper.get('.plugin-card a').text()).toBe('预览')
 
     await button('审批').trigger('click')
     await flushPromises()
@@ -87,12 +92,12 @@ describe('PluginManagerView', () => {
     await button('批准并启用').trigger('click')
     await flushPromises()
     expect(pluginsApi.transition).toHaveBeenLastCalledWith('example', 'approve')
-    expect(wrapper.get('a').text()).toBe('打开')
-    expect(wrapper.get('a').attributes('href')).toBe('/plugins/example/view')
+    expect(wrapper.get('.plugin-card a').text()).toBe('打开')
+    expect(wrapper.get('.plugin-card a').attributes('href')).toBe('/plugins/example/view')
 
     await button('停用').trigger('click')
     await flushPromises()
-    expect(wrapper.find('a').exists()).toBe(false)
+    expect(wrapper.find('.plugin-card a').exists()).toBe(false)
     await button('启用').trigger('click')
     await flushPromises()
     expect(pluginsApi.transition).toHaveBeenLastCalledWith('example', 'enable')
@@ -106,7 +111,7 @@ describe('PluginManagerView', () => {
     await button('确认卸载').trigger('click')
     await flushPromises()
     expect(pluginsApi.uninstall).toHaveBeenCalledWith('example')
-    expect(wrapper.text()).toContain('还没有安装插件')
+    expect(wrapper.text()).toContain('还未安装插件')
   })
 
   it('counts and filters installed plugins, including an empty filter', async () => {
@@ -133,7 +138,7 @@ describe('PluginManagerView', () => {
   it('validates the external embed URL before installing', async () => {
     vi.mocked(pluginsApi.install).mockResolvedValue({ ...example, pluginType: 'EXTERNAL_EMBED' })
     await mountManager()
-    await button('安装插件').trigger('click')
+    await button('开发者导入').trigger('click')
     const dialog = wrapper.get('form')
     await dialog.get('select').setValue('embed')
     await dialog.get('input[placeholder="my-console"]').setValue('admin-console')
@@ -160,7 +165,7 @@ describe('PluginManagerView', () => {
   it('installs a custom bundle from the selected files', async () => {
     vi.mocked(pluginsApi.install).mockResolvedValue(example)
     await mountManager()
-    await button('安装插件').trigger('click')
+    await button('开发者导入').trigger('click')
     const dialog = wrapper.get('form')
     const contents = [
       ['manifest.json', '{"pluginType":"FULLSTACK_SANDBOX"}'],
@@ -192,7 +197,7 @@ describe('PluginManagerView', () => {
     vi.mocked(pluginsApi.detail).mockResolvedValue(failed)
     await mountManager()
     expect(wrapper.text()).toContain('校验失败')
-    expect(wrapper.findAll('a').length).toBe(0)
+    expect(wrapper.findAll('.plugin-card a').length).toBe(0)
     expect(wrapper.findAll('button').map((item) => item.text())).not.toContain('审批')
     await button('日志').trigger('click')
     await flushPromises()

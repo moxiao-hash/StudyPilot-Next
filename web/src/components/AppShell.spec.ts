@@ -71,6 +71,7 @@ async function mountShell() {
     routes: [
       { path: '/', component: { template: '<div>home</div>' } },
       { path: '/plugins', name: 'plugins', component: { template: '<div />' } },
+      { path: '/plugins/create', name: 'plugin-creator', component: { template: '<div />' } },
       { path: '/plugins/:pluginId/view', name: 'plugin-view', component: { template: '<div />' } },
     ],
   })
@@ -199,6 +200,7 @@ describe('AppShell learning-space switcher', () => {
     const sidebar = wrapper.get('nav')
     expect(sidebar.text()).toContain('扩展')
     expect(sidebar.get('[aria-label="插件中心"]').attributes('href')).toBe('/plugins')
+    expect(sidebar.get('[aria-label="创造模式"]').attributes('href')).toBe('/plugins/create')
     expect(sidebar.text()).toContain('我的插件')
     expect(sidebar.get('[aria-label="艾宾浩斯单词闪卡"]').attributes('href')).toBe('/plugins/cards/view')
     expect(sidebar.text()).not.toContain('未审批插件')

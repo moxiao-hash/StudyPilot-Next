@@ -168,7 +168,10 @@
       </form>
     </div>
     <!-- 本地开发悬浮 Agent：仅本地回环+开发模式+已认证身份动态加载；正式构建为 null 且被构建树彻底排除 -->
-    <component :is="FloatingAgentHost" v-if="FloatingAgentHost && isDevOfflineAgentAllowed" />
+    <component
+      :is="FloatingAgentHost"
+      v-if="FloatingAgentHost && isDevOfflineAgentAllowed && route.name !== 'plugin-creator'"
+    />
   </div>
 </template>
 
@@ -297,7 +300,10 @@ const navGroups: Array<{ title: string; items: NavItem[] }> = [
   },
   {
     title: '扩展',
-    items: [{ to: '/plugins', icon: '🧩', label: '插件中心', exact: true }],
+    items: [
+      { to: '/plugins', icon: '🧩', label: '插件中心', exact: true },
+      { to: '/plugins/create', icon: '✨', label: '创造模式' },
+    ],
   },
   {
     title: '系统监测',
