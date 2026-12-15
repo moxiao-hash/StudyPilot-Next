@@ -25,12 +25,52 @@ export interface CoreCapability {
   description: string
 }
 
+export interface PluginDiagnostic {
+  code: string
+  file: string
+  line: number | null
+  message: string
+  hint: string
+}
+
+export interface PluginVerification {
+  ok: boolean
+  errors: string[]
+  warnings: string[]
+  diagnostics?: PluginDiagnostic[]
+  smoke?: { ran: boolean; ok: boolean; route: string | null; status: number | null; error: string | null } | null
+}
+
+export interface PluginAgentTool {
+  name: string
+  description: string
+  route: { method: PluginMethod; path: string }
+  inputSchema?: Record<string, unknown>
+}
+
+export interface PluginInspectCatalog {
+  coreCapabilities: CoreCapability[]
+  templates: { code: string; slug: string; name: string }[]
+  topics: string[]
+  installedPlugins: UserPlugin[]
+}
+
+export interface PluginEmbedAnalysis {
+  url: string
+  host: string
+  title: string | null
+  embeddable: boolean
+  frameWarning: string | null
+  suggestedManifest: Record<string, unknown>
+}
+
 export interface PluginDetail extends UserPlugin {
   manifest: {
     permissions?: { storage: string; network: string }
     backend?: { routes: { method: PluginMethod; path: string; summary: string }[] } | null
+    agentTools?: PluginAgentTool[]
   }
-  verificationLog: { ok: boolean; errors: string[]; warnings: string[] }
+  verificationLog: PluginVerification
   lastError?: string | null
   auditLogs: {
     id: string
@@ -87,7 +127,24 @@ export const pluginsApi = {
   detail: (id: string) => http.get<PluginDetail>(endpoint(id)).then((response) => response.data),
   install: (input: PluginInstallRequest) => http.post<PluginDetail>(`${base}/install`, input)
     .then((response) => response.data),
-  installExample: () => http.post<PluginDetail>(`${base}/install-example/vocab-flashcards`)
+  inspectList: () => http.get<PluginInspectCatalog>(`${base}/inspect/list`).then((response) => response.data),
+  inspectQuery: (topic: string) => http.get<unknown>(`${base}/inspect/query`, { params: { topic } })
+    .then((response) => response.data),
+  verify: (input: PluginInstallRequest & { smoke?: boolean }) =>
+    http.post<PluginVerification>(`${base}/verify`, input).then((response) => response.data),
+  update: (id: string, input: PluginInstallRequest) =>
+    http.put<PluginDetail>(endpoint(id), input).then((response) => response.data),
+  analyzeEmbed: (input: { url: string; preferredName?: string }) =>
+    http.post<PluginEmbedAnalysis>(`${base}/analyze-embed`, input).then((response) => response.data),
+  listAgentTools: () => http.get<(PluginAgentTool & { pluginId: string; pluginSlug: string })[]>(`${base}/agent-tools`)
+    .then((response) => response.data),
+  invokeAgentTool: (pluginSlug: string, toolName: string, input: {
+    arguments?: Record<string, unknown>
+    spaceId?: string
+  } = {}) => http.post<PluginInvokeResult>(
+    `${base}/agent-tools/${encodeURIComponent(pluginSlug)}/${encodeURIComponent(toolName)}/invoke`, input,
+  ).then((response) => response.data),
+  installExample: (code = 'vocab-flashcards') => http.post<PluginDetail>(`${base}/install-example/${encodeURIComponent(code)}`)
     .then((response) => response.data),
   transition: (id: string, action: 'approve' | 'enable' | 'disable') =>
     http.post<PluginDetail>(`${endpoint(id)}/${action}`).then((response) => response.data),

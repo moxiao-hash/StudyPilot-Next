@@ -490,3 +490,67 @@ def test_slash_routes_use_official_session_authorization(client, fake_wire):
                            headers=denied, json={"command": "btw", "args": "hello"})
     assert response.status_code == 401
     assert fake_wire.requests == []
+
+
+def test_creator_tools_and_l2_invocation_roundtrip_through_official_worker(tmp_path, fake_wire):
+    from app.api.main import create_app
+    from app.integration.business_client import ALLOWED_BUSINESS_TOOLS, JavaBusinessClient
+
+    business = Mock(spec=JavaBusinessClient)
+    business.base_url = 'http://127.0.0.1:32481'
+    business.identity.return_value = {'ownerId': 'fixture-owner', 'allowedTools': list(ALLOWED_BUSINESS_TOOLS)}
+    business.resolve_ai_model_config.return_value = {
+        'configured': True, 'source': 'GLOBAL_DEFAULT', 'provider': 'Fake wire',
+        'baseUrl': fake_wire.base_url, 'model': 'deepseek-flash',
+        'apiKey': 'synthetic-test-key', 'maxTokens': 2048,
+    }
+    business.invoke_plugin.side_effect = [
+        [{'pluginSlug': 'pomodoro-timer', 'name': 'get_stats'}],
+        {'status': 200, 'body': {'completed': 12}},
+    ]
+    app = create_app(
+        state_dir=tmp_path / 'state',
+        integration={'runtime_root': str(tmp_path / 'runtime'), 'harness_root': HARNESS_ROOT,
+                     'plugin_worktree': PLUGIN_WORKTREE, 'mock_requests': '', 'base_url': fake_wire.base_url},
+        official_trial={'enabled': True, 'owner': OWNER, 'access_token': TOKEN,
+                        'allowed_origins': ['http://localhost:5173'], 'allowed_hosts': ['testserver']},
+        official_test_client_hosts=('testclient',),
+        trial_budget_manager=TrialBudgetManager(tmp_path / 'budget.json', bootstrap=True),
+        business_client=business, official_only=True, official_task_preview=True,
+    )
+
+    invoke_args = {'pluginSlug': 'pomodoro-timer', 'toolName': 'get_stats', 'arguments': {'limit': 3}}
+
+    def respond(_path, _auth, body):
+        results = [message['content'] for message in body['messages'] if message['role'] == 'tool']
+        if len(results) == 2:
+            assert '12' in results[-1]
+            delta, finish = {'content': '已完成 12 次。'}, 'stop'
+        else:
+            if results:
+                assert 'pomodoro-timer' in results[0]
+            name, args = ('plugin_tool_invoke', invoke_args) if results else ('plugin_tools_list', {})
+            delta = {'tool_calls': [{'index': 0, 'id': f'call_plugin_{len(results)}', 'type': 'function',
+                                     'function': {'name': name, 'arguments': json.dumps(args)}}]}
+            finish = 'tool_calls'
+        base = {'id': 'cmpl-plugin', 'model': 'deepseek-flash', 'object': 'chat.completion.chunk'}
+        first = {**base, 'choices': [{'index': 0, 'delta': {'role': 'assistant', **delta}, 'finish_reason': None}]}
+        end = {**base, 'choices': [{'index': 0, 'delta': {}, 'finish_reason': finish}],
+               'usage': {'prompt_tokens': 80, 'completion_tokens': 25, 'total_tokens': 105}}
+        return 200, {'Content-Type': 'text/event-stream'}, [f'data: {json.dumps(frame)}\n\n' for frame in (first, end)] + ['data: [DONE]\n\n']
+
+    fake_wire.handler_fn = respond
+    with TestClient(app, headers={**HEADERS, 'X-StudyPilot-Business-Token': 'test-business'}) as client:
+        sid = create(client)
+        prompt(client, sid, 'plugin-turn', '用番茄钟插件查询专注统计')
+        assert wait_turn(client, sid)['payload']['endReason'] == 'COMPLETED'
+        wire = fake_wire.requests[0]['body']
+        assert {tool['function']['name'] for tool in wire['tools'] if tool['function']['name'].startswith('plugin_')} == {
+            'plugin_inspect_list', 'plugin_inspect_query', 'plugin_verify', 'plugin_embed_analyze',
+            'plugin_install', 'plugin_update', 'plugin_template_install', 'plugin_tools_list', 'plugin_tool_invoke',
+        }
+        assert '### 插件创造' in '\n'.join(message['content'] for message in wire['messages'] if message['role'] == 'system')
+        assert [entry.kwargs for entry in business.invoke_plugin.call_args_list] == [
+            {'token': 'test-business', 'tool_name': 'plugin.tools.list', 'arguments': {}},
+            {'token': 'test-business', 'tool_name': 'plugin.tool.invoke', 'arguments': invoke_args},
+        ]

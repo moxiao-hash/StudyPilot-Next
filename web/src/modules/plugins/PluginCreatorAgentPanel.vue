@@ -61,6 +61,11 @@
       </div>
     </div>
 
+    <p v-if="plugins.error" class="chat-error-line plugin-list-error" role="alert">
+      无法刷新插件。{{ plugins.error }}
+      <button class="btn-retry" type="button" @click="plugins.loadPlugins()">重试</button>
+    </p>
+
     <!-- Empty / Welcome State -->
     <main v-if="isWelcomeState" class="creator-welcome" data-testid="creator-welcome-state">
       <div class="welcome-center">
@@ -204,7 +209,7 @@
           </button>
         </div>
 
-        <!-- Subtle bottom 3-card starter row -->
+        <!-- Starter prompts -->
         <div class="starter-cards" data-testid="creator-starter-cards">
           <button
             v-for="card in STARTER_CARDS"
@@ -277,6 +282,14 @@
             @confirm="store.updateTaskAction(action.actionId, 'confirm')"
             @reject="store.updateTaskAction(action.actionId, 'reject')"
             @refresh="store.updateTaskAction(action.actionId, 'refresh')"
+          />
+
+          <PluginApprovalCard
+            v-for="plugin in approvalPlugins"
+            :key="plugin.id"
+            :plugin="plugin"
+            :blocked="store.working || plugins.loading"
+            @approved="approvedPluginIds.add($event)"
           />
 
           <AgentQuestionCard
@@ -430,6 +443,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { usePluginsStore } from '@/stores/plugins'
+import PluginApprovalCard from './PluginApprovalCard.vue'
 import AiMarkdownMessage from '@/components/AiMarkdownMessage.vue'
 import AgentAsideOverlay from '@/modules/floating-agent/AgentAsideOverlay.vue'
 import AgentQuestionCard from '@/modules/floating-agent/AgentQuestionCard.vue'
@@ -450,6 +465,16 @@ import {
 
 const store = useFloatingAgentStore()
 const route = useRoute()
+const plugins = usePluginsStore()
+const approvedPluginIds = ref(new Set<string>())
+const approvalPlugins = computed(() => plugins.plugins.filter((plugin) =>
+  plugin.status === 'PENDING_APPROVAL' || (plugin.status === 'ENABLED' && approvedPluginIds.value.has(plugin.id)),
+))
+
+watch(() => store.working, (working, wasWorking) => {
+  if (wasWorking && !working) void plugins.loadPlugins({ refresh: true })
+})
+watch(() => store.sessionId, () => approvedPluginIds.value.clear())
 
 const inputQuery = ref('')
 const slashPopover = ref<InstanceType<typeof SlashCommandPopover> | null>(null)
@@ -510,8 +535,13 @@ const QUICK_PROMPTS = [
 const STARTER_CARDS = [
   {
     title: '体验内置示例（单词闪卡）',
-    desc: '快速生成一个可交互的单词记忆卡片插件',
-    prompt: '帮我创建一个「单词闪卡」插件，支持导入词表、正反面翻转和熟练度标记。',
+    desc: '翻转闪卡并标记单词掌握度',
+    prompt: '请安装内置单词闪卡示例 vocab-flashcards，安装后让我预览和审批。',
+  },
+  {
+    title: '体验内置示例（番茄钟）',
+    desc: '计时并查看专注记录',
+    prompt: '请安装内置番茄钟示例 pomodoro-timer，安装后让我预览和审批。',
   },
   {
     title: '全栈独立插件',
@@ -530,7 +560,8 @@ const isWelcomeState = computed(
     store.messages.length === 0 &&
     !store.activeTurn &&
     !store.pendingQuestion &&
-    !store.working,
+    !store.working &&
+    approvalPlugins.value.length === 0,
 )
 
 watch(isWelcomeState, () => { composerComposing.value = false })
@@ -704,7 +735,7 @@ function onContentScroll() {
 }
 
 watch(
-  () => [store.messages.length, store.activeTurn?.textContent, store.working],
+  () => [store.messages.length, store.activeTurn?.textContent, store.working, approvalPlugins.value.length],
   async () => {
     if (!followLatest) return
     await nextTick()
@@ -717,6 +748,7 @@ onMounted(() => {
   store.setPageContext(buildContext())
   void store.initSession()
   void store.loadSlashCommands()
+  void plugins.loadPlugins()
 })
 </script>
 
@@ -1012,13 +1044,13 @@ onMounted(() => {
   color: var(--accent, #2563eb);
 }
 
-/* Bottom 3-card starter row */
+/* Starter prompts */
 .starter-cards {
   margin-top: 28px;
   width: 100%;
   max-width: 720px;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
 
@@ -1142,6 +1174,10 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 10px;
+}
+
+.plugin-list-error {
+  margin: 8px 24px 0;
 }
 
 .btn-retry {

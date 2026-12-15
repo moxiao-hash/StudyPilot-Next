@@ -1,14 +1,11 @@
-"""Fixed Java business client (M2-Z2).
-
-Strictly communicates with the Java backend at http://127.0.0.1:8081 over loopback.
-Exposes only identity, tools, and the four frozen read tools invoke endpoints.
-Rejects port 8080, non-whitelisted tools, redirects, proxies, and forbidden extra keys.
-"""
+"""Allowlisted Java business and plugin APIs over HTTP loopback."""
 from __future__ import annotations
 
+from ipaddress import ip_address
 import json
+import os
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 import urllib.request
 
 from app.runtime.circuit_breaker import CircuitBreaker
@@ -86,6 +83,23 @@ GOVERNED_DELETE_TOOLS = (
 )
 
 GOVERNED_CRUD_TOOLS = GOVERNED_UPDATE_TOOLS + GOVERNED_DELETE_TOOLS
+
+_PLUGIN_BUNDLE_FIELDS = {"manifest": dict, "schemaSql": str, "backendCode": str, "frontendHtml": str}
+_PLUGIN_ROUTES = {
+    "plugin.inspect.list": ("GET", "/inspect/list", {}, {}),
+    "plugin.inspect.query": ("GET", "/inspect/query", {"topic": str}, {}),
+    "plugin.verify": ("POST", "/verify", {"manifest": dict}, {**_PLUGIN_BUNDLE_FIELDS, "smoke": bool}),
+    "plugin.embed.analyze": ("POST", "/analyze-embed", {"url": str}, {"url": str, "preferredName": str}),
+    "plugin.install": ("POST", "/install", {"manifest": dict}, _PLUGIN_BUNDLE_FIELDS),
+    "plugin.update": ("PUT", "/{pluginId}", {"pluginId": str, "manifest": dict}, _PLUGIN_BUNDLE_FIELDS),
+    "plugin.template.install": ("POST", "/install-example/{exampleCode}", {"exampleCode": str}, {}),
+    "plugin.tools.list": ("GET", "/agent-tools", {}, {}),
+    "plugin.tool.invoke": ("POST", "/agent-tools/{pluginSlug}/{toolName}/invoke",
+                           {"pluginSlug": str, "toolName": str}, {"arguments": dict, "spaceId": str}),
+}
+PLUGIN_DIRECT_TOOLS = tuple(_PLUGIN_ROUTES)
+
+DEFAULT_JAVA_BASE_URL = "http://127.0.0.1:8081"
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024  # 2MB
 DEFAULT_TIMEOUT_SECONDS = 15.0
 
@@ -115,6 +129,12 @@ class BusinessValidationError(BusinessClientError):
     code = "INVALID_ARGUMENT"
 
 
+class _BundleUpdateRejected(BusinessValidationError):
+    def __init__(self, report: dict, message: str) -> None:
+        super().__init__(message)
+        self.report = report
+
+
 class BusinessServerError(BusinessClientError):
     code = "UPSTREAM_FAILED"
 
@@ -131,19 +151,29 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
 class JavaBusinessClient:
     """Fixed-endpoint loopback client for Java Harness business bridge."""
 
-    def __init__(self, base_url: str = "http://127.0.0.1:8081", _allow_test_port: bool = False) -> None:
-        self.base_url = base_url.rstrip("/")
-        parsed = urlsplit(self.base_url)
-        if not _allow_test_port:
-            if self.base_url != "http://127.0.0.1:8081":
-                raise ValueError(
-                    f"Java business client must target http://127.0.0.1:8081, got {self.base_url}"
-                )
-        else:
-            if parsed.scheme != "http" or parsed.hostname not in ("127.0.0.1", "::1", "localhost") or parsed.port == 8080:
-                raise ValueError(
-                    f"Java business client rejects port 8080 and non-loopback addresses, got {self.base_url}"
-                )
+    def __init__(self, base_url: str | None = None, _allow_test_port: bool = False) -> None:
+        # Existing launchers pass _allow_test_port; every caller now uses the same loopback checks.
+        configured = base_url if base_url is not None else os.environ.get(
+            "STUDYPILOT_JAVA_BASE_URL", DEFAULT_JAVA_BASE_URL,
+        )
+        try:
+            parsed = urlsplit(configured)
+            host = parsed.hostname
+            address = ip_address("127.0.0.1" if host == "localhost" else host)
+            port = parsed.port
+            authority = f"[{host}]" if address.version == 6 else host
+            if (parsed.scheme != "http" or not address.is_loopback or port in (None, 0, 8080)
+                    or parsed.netloc.lower() != f"{authority}:{port}" or parsed.path not in ("", "/")
+                    or "?" in configured or "#" in configured
+                    or any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in configured)):
+                raise ValueError
+        except ValueError as exc:
+            raise ValueError(
+                "Java business client requires an HTTP loopback URL with an explicit port other "
+                f"than 8080 (default {DEFAULT_JAVA_BASE_URL})"
+            ) from exc
+        authority = f"[{address}]" if address.version == 6 else str(address)
+        self.base_url = f"http://{authority}:{port}"
 
         # 禁用系统代理与重定向，确保仅直连本机目标
         self.circuit_breaker = CircuitBreaker(is_failure=lambda exc: isinstance(
@@ -197,24 +227,31 @@ class JavaBusinessClient:
                 text = content.decode("utf-8")
                 return json.loads(text) if text else {}
         except HTTPError as err:
-            err_body = err.read(MAX_RESPONSE_BYTES + 1).decode("utf-8", errors="replace")
+            content = err.read(MAX_RESPONSE_BYTES + 1)
+            if len(content) > MAX_RESPONSE_BYTES:
+                raise BusinessNetworkError(f"Response exceeded maximum size of {MAX_RESPONSE_BYTES} bytes") from err
+            err_body = content.decode("utf-8", errors="replace")
             clean_msg = err_body or err.reason or str(err.code)
             try:
                 parsed_err = json.loads(err_body)
-                if isinstance(parsed_err, dict) and "message" in parsed_err:
-                    clean_msg = str(parsed_err["message"])
-            except Exception:
-                pass
+            except ValueError:
+                parsed_err = None
+            if isinstance(parsed_err, dict) and "message" in parsed_err:
+                clean_msg = str(parsed_err["message"])
             # 必须在 JSON 解析后再进行脱敏，防止 Unicode 转义序列在 loads 后还原出敏感 Token
             clean_msg = self._sanitize(clean_msg, token)
 
+            if (err.code == 422 and isinstance(parsed_err, dict) and parsed_err.get("ok") is False
+                    and isinstance(parsed_err.get("diagnostics"), list)
+                    and token not in json.dumps(parsed_err, ensure_ascii=False)):
+                raise _BundleUpdateRejected(parsed_err, clean_msg) from err
             if err.code == 401:
                 raise BusinessAuthError(clean_msg or "Unauthorized") from err
             elif err.code == 403:
                 raise BusinessAccessError(clean_msg or "Forbidden") from err
             elif err.code == 404:
                 raise BusinessNotFoundError(clean_msg or "Not Found") from err
-            elif err.code == 400:
+            elif err.code in (400, 422):
                 raise BusinessValidationError(clean_msg or "Bad Request") from err
             elif 500 <= err.code < 600:
                 raise BusinessServerError(clean_msg or f"Java server error {err.code}") from err
@@ -321,6 +358,41 @@ class JavaBusinessClient:
             raise BusinessServerError("Invalid tool invocation envelope: 'action' must be string or None")
 
         return res
+
+    def invoke_plugin(self, token: str, tool_name: str, arguments: dict | None = None) -> dict | list:
+        if tool_name not in PLUGIN_DIRECT_TOOLS:
+            raise BusinessAccessError("Tool is not in the plugin tool whitelist")
+        method, route, required, payload_fields = _PLUGIN_ROUTES[tool_name]
+        args = arguments if arguments is not None else {}
+        if not isinstance(args, dict) or args.keys() - (required.keys() | payload_fields.keys()):
+            raise BusinessValidationError("Unexpected plugin tool arguments")
+        for key, expected in (required | payload_fields).items():
+            if key in args and not isinstance(args[key], expected):
+                raise BusinessValidationError(f"Invalid plugin argument: {key}")
+            if key in required and (key not in args or (expected is str and not args[key].strip())):
+                raise BusinessValidationError(f"Missing plugin argument: {key}")
+
+        segments = {}
+        for segment in route.split("/"):
+            if not segment.startswith("{"):
+                continue
+            key = segment[1:-1]
+            value = args[key]
+            if value in (".", "..") or any(char in value for char in "/\\%;") or any(
+                ord(char) < 32 or ord(char) == 127 for char in value
+            ):
+                raise BusinessValidationError(f"Invalid plugin path segment: {key}")
+            segments[key] = quote(value, safe="")
+        path = "/api/plugins" + route.format(**segments)
+        if tool_name == "plugin.inspect.query":
+            path += "?" + urlencode({"topic": args["topic"]})
+        body = {key: args[key] for key in payload_fields if key in args} if payload_fields else None
+        try:
+            return self._request(method, path, token, body=body)
+        except _BundleUpdateRejected as exc:
+            if tool_name != "plugin.update":
+                raise
+            return exc.report
 
     def invoke_crud_direct(self, token: str, tool_name: str, arguments: dict | None = None) -> dict:
         """POST /api/harness/business/crud/tools/{tool_name}/invoke

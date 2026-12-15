@@ -27,7 +27,9 @@ def main() -> None:
 
     harness_root = os.environ.get("HARNESS_ROOT") or str(DEPLOY_ROOT / "dsh" / "deepseek-harness")
     plugin_worktree = os.environ.get("PLUGIN_WORKTREE") or str(DEPLOY_ROOT / "dsh" / "studypilot-plugin")
-    java_base_url = os.environ.get("JAVA_BACKEND_BASE_URL") or "http://127.0.0.1:18081"
+    java_base_url = os.environ.get(
+        "STUDYPILOT_JAVA_BASE_URL", os.environ.get("JAVA_BACKEND_BASE_URL") or "http://127.0.0.1:18081",
+    )
 
     allowed_origins = _csv_tuple(
         os.environ.get("AGENT_ALLOWED_ORIGINS")
@@ -41,7 +43,7 @@ def main() -> None:
 
     os.environ.setdefault("STUDYPILOT_AGENT_ATTACHMENTS_DIR", str(runtime_dir / "attachments"))
 
-    business_client = JavaBusinessClient(base_url=java_base_url, _allow_test_port=True)
+    business_client = JavaBusinessClient(base_url=java_base_url)
     binding_manager = BusinessBindingManager(client=business_client)
     ledger_path = runtime_dir / "official-live-ledger.json"
     budget_manager = TrialBudgetManager(file_path=ledger_path, bootstrap=not ledger_path.exists())

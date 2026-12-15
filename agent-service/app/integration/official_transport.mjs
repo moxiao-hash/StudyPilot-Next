@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { pluginTools } from './plugin_tools.mjs'
 
 const ATTACHMENTS_ROOT = process.env.STUDYPILOT_AGENT_ATTACHMENTS_DIR
   || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../.runtime/attachments')
@@ -68,6 +69,8 @@ const M5_EXTENDED_TOOL_INTERN_TO_EXTERN = Object.freeze({
   'workspaces.delete': 'workspaces_delete',
 })
 
+const PLUGIN_TOOL_INTERN_TO_EXTERN = Object.fromEntries(pluginTools.map(({ name }) => [name, name.replaceAll('.', '_')]))
+
 // Nine reviewed read tools plus native questions and governed/CRUD capabilities.
 const TOOL_INTERN_TO_EXTERN = Object.freeze({
   'roadmap.current.get': 'roadmap_current_get',
@@ -82,6 +85,7 @@ const TOOL_INTERN_TO_EXTERN = Object.freeze({
   'assessment.wrong_questions.summary': 'assessment_wrong_questions_summary',
   'ask_user_question': 'ask_user_question',
   ...M5_EXTENDED_TOOL_INTERN_TO_EXTERN,
+  ...PLUGIN_TOOL_INTERN_TO_EXTERN,
 })
 const TOOL_EXTERN_TO_INTERN = Object.freeze(Object.fromEntries(Object.entries(TOOL_INTERN_TO_EXTERN).map(([k, v]) => [v, k])))
 const tools = new Set(Object.keys(TOOL_INTERN_TO_EXTERN))
@@ -324,7 +328,7 @@ function validate(input, init, endpoint, sessionId, allowCompaction, allowedTool
 
 export function createGuardedFetch({
   endpoint, sessionId, apiKey, rpc, fetchImpl, timeoutMs = 30_000,
-  allowCompaction = false, allowTaskPreview = false,
+  allowCompaction = false, allowTaskPreview = false, allowPluginTools = false,
   allowedModel = 'deepseek-flash', maxOutputTokens = 2048,
   allowThinking = false, maxBodyBytes = MAX_BODY_BYTES,
   maxPromptTokens = 256_000, logErrors = false,
@@ -336,6 +340,9 @@ export function createGuardedFetch({
     for (const key of Object.keys(M5_EXTENDED_TOOL_INTERN_TO_EXTERN)) {
       allowedTools.delete(key)
     }
+  }
+  if (!allowPluginTools) {
+    for (const { name } of pluginTools) allowedTools.delete(name)
   }
   return async (input, init) => {
     const scopedHeaders = btwScope.getStore()
@@ -530,6 +537,7 @@ if (process.env.STUDYPILOT_OFFICIAL_TRANSPORT === '1') {
     timeoutMs: customProvider ? 120_000 : 30_000,
     allowCompaction: true,
     allowTaskPreview: process.env.STUDYPILOT_OFFICIAL_TASK_PREVIEW === '1',
+    allowPluginTools: process.env.STUDYPILOT_BUSINESS_SOURCE === 'java-real',
     allowedModel,
     maxOutputTokens: Number.isInteger(maxOutputTokens) && maxOutputTokens > 0 ? maxOutputTokens : 2048,
     allowThinking,

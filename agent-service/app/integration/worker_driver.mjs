@@ -24,9 +24,11 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { acceptBudgetResponse, withBtwHeaders } from './official_transport.mjs'
+import { pluginTools } from './plugin_tools.mjs'
 
 const DRIVER_NAME = 'studypilot-m1z1-worker-driver'
 const M5_PROMPT = readFileSync(new URL('./m5_system_prompt.txt', import.meta.url), 'utf8').trim()
+const CREATOR_PROMPT = readFileSync(new URL('./plugin_creator_skill.md', import.meta.url), 'utf8').trim()
 const LEGACY_PROMPT_SECTIONS = new Set([
   'deployment:persona-prefix',
   'studypilot:persona',
@@ -106,7 +108,7 @@ export function registerRuntimeContext(ctx, config) {
   const bizDetail = businessSource === 'java-real'
     ? (config.officialTaskPreview === true
         ? '业务工具对接真实 Java 后端（支持查/增免审批直通，以及改/删弹出中文确认卡由用户批准生效），与模型来源分别说明。'
-        : '业务工具数据为真实 Java 后端只读数据（经由受限 RPC 访问 http://127.0.0.1:8081），与模型来源分别说明。')
+        : '业务工具通过受限的本地 RPC 访问真实 Java 后端。插件安装和更新等待用户批准。业务与模型来源分别说明。')
     : '业务工具数据为合成只读数据，与模型来源分别说明。'
   ctx.systemPrompt.section({
     name: 'studypilot:runtime-source', order: 1100, interpolate: false,
@@ -851,6 +853,13 @@ async function main(ctx, config = {}) {
   const officialPreview = config.officialTaskPreview === true && ['official', 'fake-wire'].includes(config.transport)
   if (isReal && (fixturePreview || officialPreview)) {
     registerTaskActionPreview(ctx, businessRpc.service, officialPreview)
+  }
+
+  if (isReal) {
+    for (const spec of pluginTools) registerCrudTool(ctx, businessRpc.service, spec)
+    ctx.systemPrompt.section({
+      name: 'studypilot:plugin-creator', order: 1160, interpolate: false, text: CREATOR_PROMPT,
+    })
   }
 
   const listening = new Set()

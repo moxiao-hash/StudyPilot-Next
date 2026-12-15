@@ -23,8 +23,8 @@ export const usePluginsStore = defineStore('plugins', () => {
     error.value = null
   }, { flush: 'sync' })
 
-  function loadPlugins(): Promise<void> {
-    if (pending) return pending
+  function loadPlugins({ refresh = false } = {}): Promise<void> {
+    if (pending && !refresh) return pending
     const revision = ++listRevision
     loading.value = true
     error.value = null
@@ -65,8 +65,7 @@ export const usePluginsStore = defineStore('plugins', () => {
 
   function refreshPendingList() {
     if (!pending) return
-    pending = null
-    void loadPlugins()
+    void loadPlugins({ refresh: true })
   }
 
   return { plugins, enabledPlugins, loading, error, loadPlugins, savePlugin, uninstall }
