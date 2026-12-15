@@ -181,6 +181,12 @@ const router = createRouter({
           meta: { title: '插件中心' },
         },
         {
+          path: 'plugins/create',
+          name: 'plugin-creator',
+          component: () => import('@/modules/plugins/PluginCreatorView.vue'),
+          meta: { title: '创造模式' },
+        },
+        {
           path: 'plugins/:pluginId/view',
           name: 'plugin-view',
           component: () => import('@/modules/plugins/PluginHostView.vue'),

@@ -6,12 +6,13 @@
         <p class="page-subtitle">安装、审批和管理你的插件。</p>
       </div>
       <div class="actions">
-        <button v-if="store.plugins.length" class="btn btn-secondary" type="button"
+        <RouterLink :to="{ name: 'plugin-creator' }" class="btn btn-primary">✨ 创造模式</RouterLink>
+        <button class="btn btn-secondary" type="button"
           :disabled="busy || exampleInstalled" @click="installExample">
-          {{ exampleInstalled ? '单词闪卡已安装' : '安装单词闪卡' }}
+          {{ exampleInstalled ? '单词闪卡已安装' : '体验单词闪卡' }}
         </button>
-        <button class="btn btn-primary" type="button" :disabled="busy" @click="openInstall">
-          安装插件
+        <button class="btn btn-ghost" type="button" :disabled="busy" @click="openInstall">
+          开发者导入
         </button>
       </div>
     </header>
@@ -36,19 +37,12 @@
       </p>
       <div v-else-if="!store.plugins.length" class="card empty-state">
         <span class="plugin-icon" aria-hidden="true">🧩</span>
-        <h3>还没有安装插件</h3>
-        <p>从内置的艾宾浩斯单词闪卡开始，或安装自定义插件。</p>
-        <ol class="lifecycle">
-          <li>安装校验</li>
-          <li>审批启用</li>
-          <li>侧边栏独立运行</li>
-        </ol>
+        <h3>还未安装插件</h3>
+        <p>去创造模式用自然语言让 Agent 帮你制作插件，或先体验内置的艾宾浩斯单词闪卡</p>
         <div class="actions">
-          <button class="btn btn-primary" type="button" :disabled="busy || exampleInstalled" @click="installExample">
+          <RouterLink :to="{ name: 'plugin-creator' }" class="btn btn-primary">✨ 进入创造模式</RouterLink>
+          <button class="btn btn-secondary" type="button" :disabled="busy || exampleInstalled" @click="installExample">
             安装单词闪卡
-          </button>
-          <button class="btn btn-secondary" type="button" :disabled="busy" @click="openInstall">
-            自定义或外部嵌入
           </button>
         </div>
       </div>

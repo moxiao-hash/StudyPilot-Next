@@ -139,6 +139,9 @@ const ROUTE_ENTITY_SPECS: Record<string, EntitySpec> = {
   activity: spec('activity'),
   'assistant-health': spec('assistant_health'),
   notifications: spec('notification'),
+  plugins: spec('plugin'),
+  'plugin-creator': spec('plugin_creator'),
+  'plugin-view': spec('plugin', ['pluginId']),
   settings: spec('settings'),
   'workspace-artifacts': spec('workspace'),
   // 兼容既有单测路由提示

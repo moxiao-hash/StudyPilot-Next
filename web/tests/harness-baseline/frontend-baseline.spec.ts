@@ -29,18 +29,19 @@ function createMockStream(chunks: string[]): ReadableStream<Uint8Array> {
 
 describe('H01 Frontend Baseline Compatibility (Round 2)', () => {
   describe('1. [STRUCTURAL] Vue Named Routes & AppShell Inventory', () => {
-    it('identifies 36 named routes (33 guarded, 3 public) and legacy routes', () => {
+    it('identifies 37 named routes (34 guarded, 3 public) and legacy routes', () => {
       const allRoutes = router.getRoutes()
       const namedRoutes = allRoutes.filter((r) => typeof r.name === 'string')
-      expect(namedRoutes.length).toBe(36)
+      expect(namedRoutes.length).toBe(37)
 
       const publicRoutes = namedRoutes.filter((r) => r.meta?.public === true)
       expect(publicRoutes.map((r) => r.name).sort()).toEqual(['login', 'not-found', 'register'].sort())
 
       const guardedRoutes = namedRoutes.filter((r) => r.meta?.public !== true)
-      expect(guardedRoutes.length).toBe(33)
+      expect(guardedRoutes.length).toBe(34)
 
       expect(router.resolve('/plugins').name).toBe('plugins')
+      expect(router.resolve('/plugins/create').name).toBe('plugin-creator')
       expect(router.resolve('/plugins/plugin-a/view').name).toBe('plugin-view')
 
       const routeNames = namedRoutes.map((r) => r.name)
