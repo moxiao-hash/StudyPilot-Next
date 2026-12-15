@@ -1,0 +1,277 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "StudyPilot Plugin Bundle v1 manifest",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "const": "1.0"
+    },
+    "slug": {
+      "type": "string",
+      "pattern": "^(?:[a-z0-9][a-z0-9-]{1,47})(?![\\s\\S])"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^(?:(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)(?:-(?:(?:0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:(?:0|[1-9][0-9]*)|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?)(?![\\s\\S])"
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "icon": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 16,
+      "default": "🧩"
+    },
+    "pluginType": {
+      "enum": [
+        "FULLSTACK_SANDBOX",
+        "EXTERNAL_EMBED"
+      ]
+    },
+    "frontend": {
+      "type": "object"
+    },
+    "backend": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "agentTools": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/agentTool"
+      }
+    },
+    "permissions": {
+      "type": "object"
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "slug",
+    "name",
+    "version",
+    "description",
+    "pluginType",
+    "frontend",
+    "permissions"
+  ],
+  "additionalProperties": false,
+  "if": {
+    "properties": {
+      "pluginType": {
+        "const": "FULLSTACK_SANDBOX"
+      }
+    }
+  },
+  "then": {
+    "required": [
+      "backend"
+    ],
+    "properties": {
+      "frontend": {
+        "$ref": "#/$defs/bundleFrontend"
+      },
+      "backend": {
+        "$ref": "#/$defs/backend"
+      },
+      "permissions": {
+        "type": "object",
+        "properties": {
+          "storage": {
+            "const": "isolated-sqlite"
+          },
+          "network": {
+            "const": "none"
+          }
+        },
+        "required": [
+          "storage",
+          "network"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "frontend": {
+        "$ref": "#/$defs/embedFrontend"
+      },
+      "backend": {
+        "type": "null"
+      },
+      "permissions": {
+        "type": "object",
+        "properties": {
+          "storage": {
+            "const": "none"
+          },
+          "network": {
+            "const": "embed-only"
+          }
+        },
+        "required": [
+          "storage",
+          "network"
+        ],
+        "additionalProperties": false
+      },
+      "agentTools": {
+        "maxItems": 0
+      }
+    }
+  },
+  "$defs": {
+    "bundleFrontend": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "const": "IFRAME_BUNDLE"
+        },
+        "entry": {
+          "type": "string",
+          "default": "frontend/index.html",
+          "pattern": "^(?:frontend/(?:[A-Za-z0-9_][A-Za-z0-9_.-]*/)*[A-Za-z0-9_][A-Za-z0-9_.-]*\\.html)(?![\\s\\S])"
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "additionalProperties": false
+    },
+    "embedFrontend": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "const": "EXTERNAL_EMBED"
+        },
+        "externalUrl": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://[^/?#@\\s\\\\]+(?:[/?#][^\\s\\\\]*)?$"
+        }
+      },
+      "required": [
+        "mode",
+        "externalUrl"
+      ],
+      "additionalProperties": false
+    },
+    "backend": {
+      "type": "object",
+      "properties": {
+        "runtime": {
+          "const": "python-sqlite"
+        },
+        "entry": {
+          "const": "backend/handler.py"
+        },
+        "schema": {
+          "const": "schema.sql"
+        },
+        "routes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/backendRoute"
+          }
+        }
+      },
+      "required": [
+        "runtime",
+        "entry",
+        "routes"
+      ],
+      "additionalProperties": false
+    },
+    "backendRoute": {
+      "type": "object",
+      "properties": {
+        "method": {
+          "enum": [
+            "DELETE",
+            "GET",
+            "PATCH",
+            "POST",
+            "PUT"
+          ]
+        },
+        "path": {
+          "type": "string",
+          "pattern": "^(?:/(?:[A-Za-z0-9_.~-]+(?:/[A-Za-z0-9_.~-]+)*)?)(?![\\s\\S])",
+          "not": {
+            "pattern": "(?:^|/)\\.{1,2}(?:/|$)"
+          }
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "method",
+        "path",
+        "summary"
+      ],
+      "additionalProperties": false
+    },
+    "agentTool": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "route": {
+          "type": "object",
+          "properties": {
+            "method": {
+              "enum": [
+                "DELETE",
+                "GET",
+                "PATCH",
+                "POST",
+                "PUT"
+              ]
+            },
+            "path": {
+              "type": "string",
+              "pattern": "^(?:/(?:[A-Za-z0-9_.~-]+(?:/[A-Za-z0-9_.~-]+)*)?)(?![\\s\\S])",
+              "not": {
+                "pattern": "(?:^|/)\\.{1,2}(?:/|$)"
+              }
+            }
+          },
+          "required": [
+            "method",
+            "path"
+          ],
+          "additionalProperties": false
+        },
+        "inputSchema": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "route",
+        "inputSchema"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

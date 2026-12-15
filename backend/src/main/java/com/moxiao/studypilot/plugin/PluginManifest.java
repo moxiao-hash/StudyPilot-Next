@@ -4,7 +4,9 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
 
 import java.net.URI;
+import java.util.List;
 import java.util.Set;
+import java.util.stream.StreamSupport;
 import java.util.regex.Pattern;
 
 import static com.moxiao.studypilot.plugin.PluginDtos.FrontendMode;
@@ -86,6 +88,19 @@ record PluginManifest(
             }
         }
         return false;
+    }
+
+    List<PluginDtos.Tool> tools(String pluginId) {
+        return StreamSupport.stream(json.path("agentTools").spliterator(), false)
+                .map(tool -> {
+                    JsonNode route = tool.path("route");
+                    return new PluginDtos.Tool(pluginId, slug, tool.path("name").asText(),
+                            tool.path("description").asText(),
+                            new PluginDtos.Route(route.path("method").asText(), route.path("path").asText()),
+                            tool.path("inputSchema"));
+                })
+                .filter(tool -> !tool.name().isBlank() && declares(tool.route().method(), tool.route().path()))
+                .toList();
     }
 
     private static ObjectNode requireObject(JsonNode node, String field) {

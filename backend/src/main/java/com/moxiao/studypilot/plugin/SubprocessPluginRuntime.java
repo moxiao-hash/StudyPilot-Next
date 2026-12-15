@@ -46,7 +46,13 @@ public class SubprocessPluginRuntime implements PluginRuntime {
 
     @Override
     public Verification verify(String pluginId, Path bundle) {
-        ProcessOutput response = run("verify", pluginId, bundle, new byte[0]);
+        return verify(pluginId, bundle, false);
+    }
+
+    @Override
+    public Verification verify(String pluginId, Path bundle, boolean smoke) {
+        ProcessOutput response = smoke ? run("verify", pluginId, bundle, new byte[0], "--smoke")
+                : run("verify", pluginId, bundle, new byte[0]);
         Verification result = decode(response, Verification.class);
         if (result.errors() == null || result.warnings() == null
                 || (result.ok() ? response.exitCode != 0 || result.manifest() == null : response.exitCode != 1)) {
@@ -96,10 +102,11 @@ public class SubprocessPluginRuntime implements PluginRuntime {
         }
     }
 
-    private ProcessOutput run(String command, String pluginId, Path bundle, byte[] input) {
+    private ProcessOutput run(String command, String pluginId, Path bundle, byte[] input, String... options) {
         Path bundleDir = bundle.toAbsolutePath().normalize();
         ProcessBuilder builder = new ProcessBuilder(python.toString(), "-m", "plugin_runtime.cli",
                 command, "--bundle-dir", bundleDir.toString()).directory(runtimeDir.toFile());
+        builder.command().addAll(java.util.List.of(options));
         Map<String, String> environment = builder.environment();
         environment.clear();
         environment.putAll(Map.of(

@@ -120,6 +120,88 @@ public class PluginStorageService {
         return true;
     }
 
+    Scratch scratch() throws IOException {
+        Files.createDirectories(root);
+        requireDirectory(root);
+        return new Scratch(Files.createTempDirectory(root, ".verify-"));
+    }
+
+    Scratch stageUpdate(Path live) throws IOException {
+        return new Scratch(Files.createTempDirectory(live.getParent(), ".candidate-"));
+    }
+
+    UpdateSwap publishUpdate(Path live, Path candidate) throws IOException {
+        Path data = live.resolve("storage");
+        if (Files.exists(data, LinkOption.NOFOLLOW_LINKS)) {
+            copyStorage(data, candidate.resolve("storage"));
+        }
+        Path backup = Files.createTempDirectory(live.getParent(), ".snapshot-");
+        var swap = new UpdateSwap(live, backup);
+        try {
+            Files.move(live, swap.oldBundle(), StandardCopyOption.ATOMIC_MOVE);
+            Files.move(candidate, live, StandardCopyOption.ATOMIC_MOVE);
+            return swap;
+        } catch (IOException failure) {
+            try {
+                if (Files.exists(swap.oldBundle(), LinkOption.NOFOLLOW_LINKS)) {
+                    swap.restore();
+                } else {
+                    swap.discard();
+                }
+            } catch (IOException restoreFailure) {
+                failure.addSuppressed(restoreFailure);
+            }
+            throw failure;
+        }
+    }
+
+    private static void copyStorage(Path from, Path to) throws IOException {
+        requireDirectory(from);
+        Files.walkFileTree(from, new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) throws IOException {
+                Files.createDirectory(to.resolve(from.relativize(dir)));
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
+                if (!attrs.isRegularFile()) {
+                    throw new IOException("插件存储包含非普通文件");
+                }
+                Files.copy(file, to.resolve(from.relativize(file)), LinkOption.NOFOLLOW_LINKS);
+                return FileVisitResult.CONTINUE;
+            }
+        });
+    }
+
+    record Scratch(Path path) implements AutoCloseable {
+        @Override
+        public void close() throws IOException {
+            deleteTree(path);
+        }
+    }
+
+    record UpdateSwap(Path live, Path backup) {
+        private Path oldBundle() {
+            return backup.resolve("bundle");
+        }
+
+        void rollback() throws IOException {
+            Files.move(live, backup.resolve("rejected"), StandardCopyOption.ATOMIC_MOVE);
+            restore();
+        }
+
+        private void restore() throws IOException {
+            Files.move(oldBundle(), live, StandardCopyOption.ATOMIC_MOVE);
+            discard();
+        }
+
+        void discard() throws IOException {
+            deleteTree(backup);
+        }
+    }
+
     Path exampleBundle(String code) throws IOException {
         Path dir = examples.resolve(safeId(code));
         requireDirectory(examples);
@@ -162,8 +244,17 @@ public class PluginStorageService {
     }
 
     String readOptionalFile(Path bundle, String entry) throws IOException {
-        Path file = checkedFile(bundle, entry);
-        return Files.notExists(file, LinkOption.NOFOLLOW_LINKS) ? null : readFile(bundle, entry, MAX_BUNDLE_BYTES);
+        Path file = checkedPath(bundle, entry);
+        requireDirectory(bundle);
+        for (Path part : bundle.relativize(file.getParent())) {
+            bundle = bundle.resolve(part);
+            if (Files.notExists(bundle, LinkOption.NOFOLLOW_LINKS)) {
+                return null;
+            }
+            requireDirectory(bundle);
+        }
+        return Files.notExists(file, LinkOption.NOFOLLOW_LINKS) ? null : readFile(bundle, file.getFileName().toString(),
+                entry.endsWith(".html") ? MAX_FRONTEND_BYTES : MAX_BUNDLE_BYTES);
     }
 
     private Path bundle(String ownerId, String pluginId) {
@@ -178,13 +269,18 @@ public class PluginStorageService {
     }
 
     private static Path checkedFile(Path bundle, String entry) throws IOException {
-        Path file = bundle.resolve(entry).normalize();
-        if (!file.startsWith(bundle) || file.equals(bundle)) {
-            throw new IllegalArgumentException("插件文件路径超出目录范围");
-        }
+        Path file = checkedPath(bundle, entry);
         requireDirectory(bundle);
         for (Path parent = file.getParent(); !parent.equals(bundle); parent = parent.getParent()) {
             requireDirectory(parent);
+        }
+        return file;
+    }
+
+    private static Path checkedPath(Path bundle, String entry) {
+        Path file = bundle.resolve(entry).normalize();
+        if (!file.startsWith(bundle) || file.equals(bundle)) {
+            throw new IllegalArgumentException("插件文件路径超出目录范围");
         }
         return file;
     }

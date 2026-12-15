@@ -11,6 +11,8 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
@@ -18,6 +20,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
@@ -34,10 +37,12 @@ public class PluginController {
 
     private final PluginService plugins;
     private final ObjectMapper mapper;
+    private final ExternalEmbedAnalyzer embeds;
 
-    public PluginController(PluginService plugins, ObjectMapper mapper) {
+    public PluginController(PluginService plugins, ObjectMapper mapper, ExternalEmbedAnalyzer embeds) {
         this.plugins = plugins;
         this.mapper = mapper;
+        this.embeds = embeds;
     }
 
     @GetMapping("/core-capabilities")
@@ -53,6 +58,50 @@ public class PluginController {
     @GetMapping("/{pluginId}")
     public View get(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable String pluginId) {
         return plugins.get(user.id(), pluginId);
+    }
+
+    @GetMapping("/inspect/list")
+    public Inspection inspectList(@AuthenticationPrincipal AuthenticatedUser user) {
+        return plugins.inspectList(user.id());
+    }
+
+    @GetMapping("/inspect/query")
+    public JsonNode inspectQuery(@AuthenticationPrincipal AuthenticatedUser user, @RequestParam String topic) {
+        return plugins.inspectQuery(user.id(), topic);
+    }
+
+    @PostMapping("/verify")
+    public PluginRuntime.Report verify(InputStream body) {
+        return plugins.verify(readJson(body, VerifyRequest.class, MAX_INSTALL_JSON_BYTES));
+    }
+
+    @PostMapping("/analyze-embed")
+    public EmbedAnalysis analyzeEmbed(InputStream body) {
+        return embeds.analyze(readJson(body, EmbedRequest.class, 8192));
+    }
+
+    @PutMapping("/{pluginId}")
+    public View update(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable String pluginId, InputStream body) {
+        return plugins.update(user.id(), pluginId, () -> readJson(body, InstallRequest.class, MAX_INSTALL_JSON_BYTES));
+    }
+
+    @GetMapping("/agent-tools")
+    public List<Tool> agentTools(@AuthenticationPrincipal AuthenticatedUser user) {
+        return plugins.agentTools(user.id());
+    }
+
+    @PostMapping("/agent-tools/{pluginSlug}/{toolName}/invoke")
+    public PluginRuntime.Result invokeTool(@AuthenticationPrincipal AuthenticatedUser user,
+                                           @PathVariable String pluginSlug, @PathVariable String toolName,
+                                           InputStream body) {
+        return plugins.invokeTool(user.id(), pluginSlug, toolName, () -> readJson(body, ToolRequest.class,
+                SubprocessPluginRuntime.MAX_INPUT_BYTES));
+    }
+
+    @ExceptionHandler(PluginService.RejectedBundle.class)
+    @ResponseStatus(HttpStatus.UNPROCESSABLE_CONTENT)
+    public PluginRuntime.Report rejectedUpdate(PluginService.RejectedBundle failure) {
+        return failure.report;
     }
 
     @PostMapping("/install")
