@@ -8,6 +8,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
+import org.springframework.core.Ordered;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -15,11 +16,14 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
+import java.util.stream.IntStream;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
@@ -39,6 +43,13 @@ public class PluginService {
             new Capability("assistant", "AI 学习助手", "使用学习上下文进行问答与执行学习任务")
     );
 
+    private static final List<Template> TEMPLATES = List.of(
+            new Template("vocab-flashcards", "vocab-flashcards", "艾宾浩斯单词闪卡"),
+            new Template("pomodoro-timer", "pomodoro-timer", "番茄钟专注记录")
+    );
+
+    private final List<ReentrantLock> bundleLocks = IntStream.range(0, 64)
+            .mapToObj(index -> new ReentrantLock()).toList();
     private final UserPluginRepository plugins;
     private final PluginAuditLogRepository audits;
     private final PluginStorageService storage;
@@ -77,22 +88,166 @@ public class PluginService {
         return installBundle(ownerId, PluginManifest.parse(request.manifest()), request);
     }
 
+    @Transactional(readOnly = true)
+    public Inspection inspectList(String ownerId) {
+        return new Inspection(CORE_CAPABILITIES, TEMPLATES, PluginInspectionTopics.KEYS, list(ownerId));
+    }
+
     @Transactional
-    public View installExample(String ownerId, String code) {
-        if (!"vocab-flashcards".equals(code)) {
-            throw new ResourceNotFoundException("内置插件示例不存在");
+    public JsonNode inspectQuery(String ownerId, String topic) {
+        try {
+            if (PluginInspectionTopics.KEYS.contains(topic)) {
+                return PluginInspectionTopics.read(topic, mapper);
+            }
+            if (topic.startsWith("template:")) {
+                Template template = example(topic.substring("template:".length()));
+                var response = source(topic, readExample(template));
+                return response.put("code", template.code()).put("slug", template.slug());
+            }
+            if (topic.startsWith("plugin:")) {
+                String key = topic.substring("plugin:".length());
+                String id = plugins.findOwnedIdBySlug(ownerId, key).orElse(key);
+                UserPlugin plugin = lockOwned(ownerId, id);
+                if (!plugin.id.equals(key) && !plugin.slug.equals(key)) {
+                    throw notFound();
+                }
+                return source(topic, readBundle(existingBundle(plugin), manifest(plugin)))
+                        .put("id", plugin.id).put("slug", plugin.slug).put("status", plugin.status.name());
+            }
+            throw new ResourceNotFoundException("插件探测主题不存在");
+        } catch (IOException failure) {
+            throw storageFailure("无法读取插件探测内容", failure);
+        }
+    }
+
+    public PluginRuntime.Report verify(VerifyRequest request) {
+        try (var scratch = storage.scratch()) {
+            writeCandidate(scratch.path(), request.bundle());
+            return runtime.verify(UUID.randomUUID().toString(), scratch.path(), Boolean.TRUE.equals(request.smoke()))
+                    .report();
+        } catch (RejectedBundle failure) {
+            return failure.report;
+        } catch (IOException failure) {
+            throw storageFailure("无法验证临时插件包", failure);
+        }
+    }
+
+    @Transactional
+    public View update(String ownerId, String id, Supplier<InstallRequest> requestBody) {
+        UserPlugin plugin = lockOwned(ownerId, id);
+        InstallRequest request = requestBody.get();
+        Path live = existingBundle(plugin);
+        try (var candidate = storage.stageUpdate(live)) {
+            PluginManifest manifest = writeCandidate(candidate.path(), request);
+            var verification = runtime.verify(id, candidate.path());
+            if (!verification.ok()) {
+                throw new RejectedBundle(verification.report());
+            }
+
+            if (!plugin.slug.equals(manifest.slug()) && plugins.existsByOwnerIdAndSlug(ownerId, manifest.slug())) {
+                throw new ConflictException("已安装相同 slug 的插件");
+            }
+            plugin.replaceManifest(manifest, manifest.json().toString(),
+                    mapper.writeValueAsString(verification.report()), null, Instant.now());
+            flushWithUniqueSlugCheck(plugin);
+            var swap = storage.publishUpdate(live, candidate.path());
+            finishUpdateWithTransaction(id, swap);
+            audit(plugin, Action.UPDATE, AuditStatus.SUCCESS, Map.of("slug", plugin.slug, "version", plugin.version));
+            return view(plugin, true);
+        } catch (IOException failure) {
+            throw storageFailure("无法更新插件包", failure);
+        }
+    }
+
+    private void finishUpdateWithTransaction(String id, PluginStorageService.UpdateSwap swap) {
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public int getOrder() {
+                return Ordered.LOWEST_PRECEDENCE - 1;
+            }
+
+            @Override
+            public void afterCompletion(int status) {
+                try {
+                    if (status == STATUS_COMMITTED) {
+                        swap.discard();
+                    } else if (status == STATUS_ROLLED_BACK) {
+                        swap.rollback();
+                    } else {
+                        LOGGER.error("Unknown transaction outcome for plugin update {}. Snapshot retained at {}",
+                                id, swap.backup());
+                    }
+                } catch (IOException failure) {
+                    LOGGER.error("Could not finalize plugin update {}. Snapshot path {}", id, swap.backup(), failure);
+                }
+            }
+        });
+    }
+
+    private PluginManifest writeCandidate(Path path, InstallRequest request) throws IOException {
+        PluginManifest manifest;
+        try {
+            manifest = PluginManifest.parse(request.manifest());
+        } catch (IllegalArgumentException failure) {
+            throw new RejectedBundle(invalidCandidate("MANIFEST_INVALID", failure,
+                    "使用 inspect 查询 manifest.v1 并检查所需字段"));
         }
         try {
-            Path bundle = storage.exampleBundle(code);
-            PluginManifest manifest = PluginManifest.parse(mapper.readTree(
-                    storage.readFile(bundle, "manifest.json", PluginStorageService.MAX_BUNDLE_BYTES)));
-            InstallRequest request = new InstallRequest(manifest.json(), storage.readOptionalFile(bundle, "schema.sql"),
-                    storage.readFile(bundle, "backend/handler.py", PluginStorageService.MAX_BUNDLE_BYTES),
-                    storage.readFile(bundle, manifest.frontendEntry(), PluginStorageService.MAX_FRONTEND_BYTES));
-            return installBundle(ownerId, manifest, request);
+            storage.writeBundle(path, manifest, request);
+            return manifest;
+        } catch (IllegalArgumentException failure) {
+            throw new RejectedBundle(invalidCandidate("BUNDLE_INVALID", failure, "缩小插件包后重试"));
+        }
+    }
+
+    private static PluginRuntime.Report invalidCandidate(String code,
+                                                         IllegalArgumentException failure, String hint) {
+        return new PluginRuntime.Report(false, List.of(failure.getMessage()), List.of(),
+                List.of(new PluginRuntime.Diagnostic(code, "manifest.json", null, failure.getMessage(), hint)), null);
+    }
+
+    static final class RejectedBundle extends RuntimeException {
+        final PluginRuntime.Report report;
+
+        RejectedBundle(PluginRuntime.Report report) {
+            this.report = report;
+        }
+    }
+
+    @Transactional
+    public View installExample(String ownerId, String code) {
+        Template template = example(code);
+        try {
+            InstallRequest request = readExample(template);
+            return installBundle(ownerId, PluginManifest.parse(request.manifest()), request);
         } catch (IOException failure) {
             throw storageFailure("无法读取内置插件示例", failure);
         }
+    }
+
+    private Template example(String key) {
+        return TEMPLATES.stream().filter(template -> template.code().equals(key) || template.slug().equals(key))
+                .findFirst().orElseThrow(() -> new ResourceNotFoundException("内置插件示例不存在"));
+    }
+
+    private InstallRequest readExample(Template template) throws IOException {
+        Path bundle = storage.exampleBundle(template.code());
+        PluginManifest manifest = PluginManifest.parse(mapper.readTree(
+                storage.readFile(bundle, "manifest.json", PluginStorageService.MAX_BUNDLE_BYTES)));
+        return readBundle(bundle, manifest);
+    }
+
+    private InstallRequest readBundle(Path bundle, PluginManifest manifest) throws IOException {
+        return new InstallRequest(manifest.json(), storage.readOptionalFile(bundle, "schema.sql"),
+                storage.readOptionalFile(bundle, "backend/handler.py"), manifest.frontendEntry() == null
+                        ? null : storage.readOptionalFile(bundle, manifest.frontendEntry()));
+    }
+
+    private ObjectNode source(String topic, InstallRequest bundle) {
+        var response = mapper.createObjectNode().put("topic", topic);
+        response.set("manifest", bundle.manifest());
+        return response.put("schemaSql", bundle.schemaSql()).put("backendCode", bundle.backendCode())
+                .put("frontendHtml", bundle.frontendHtml());
     }
 
     private View installBundle(String ownerId, PluginManifest manifest, InstallRequest request) {
@@ -110,12 +265,18 @@ public class PluginService {
         }
 
         PluginRuntime.Verification verification = runtime.verify(id, bundle);
-        var report = mapper.createObjectNode().put("ok", verification.ok());
-        report.set("errors", mapper.valueToTree(verification.errors()));
-        report.set("warnings", mapper.valueToTree(verification.warnings()));
         String lastError = verification.ok() ? null : "插件静态校验失败";
         UserPlugin plugin = new UserPlugin(id, ownerId, manifest, manifest.json().toString(),
-                ownerId + "/" + id, report.toString(), lastError, Instant.now());
+                ownerId + "/" + id, mapper.writeValueAsString(verification.report()), lastError, Instant.now());
+        flushWithUniqueSlugCheck(plugin);
+        audit(plugin, Action.INSTALL, AuditStatus.SUCCESS, Map.of("slug", plugin.slug));
+        if (!verification.ok()) {
+            audit(plugin, Action.VERIFY_FAILED, AuditStatus.FAILURE, Map.of("errors", verification.errors()));
+        }
+        return view(plugin, true);
+    }
+
+    private void flushWithUniqueSlugCheck(UserPlugin plugin) {
         try {
             plugins.saveAndFlush(plugin);
         } catch (DataIntegrityViolationException failure) {
@@ -126,11 +287,6 @@ public class PluginService {
             }
             throw failure;
         }
-        audit(plugin, Action.INSTALL, AuditStatus.SUCCESS, Map.of("slug", plugin.slug));
-        if (!verification.ok()) {
-            audit(plugin, Action.VERIFY_FAILED, AuditStatus.FAILURE, Map.of("errors", verification.errors()));
-        }
-        return view(plugin, true);
     }
 
     @Transactional(noRollbackFor = {ConflictException.class, PluginRuntime.Failure.class})
@@ -194,6 +350,37 @@ public class PluginService {
         if (plugin.status != Status.ENABLED || plugin.pluginType != Type.FULLSTACK_SANDBOX) {
             throw deniedInvocation(plugin, "仅可调用已启用的全栈插件");
         }
+        return invokeRoute(plugin, requestBody);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Tool> agentTools(String ownerId) {
+        return plugins.findByOwnerIdAndStatusAndPluginTypeOrderBySlug(ownerId, Status.ENABLED, Type.FULLSTACK_SANDBOX)
+                .stream().flatMap(plugin -> manifest(plugin).tools(plugin.id).stream()).toList();
+    }
+
+    @Transactional(noRollbackFor = {ForbiddenException.class, PluginRuntime.Failure.class, IllegalArgumentException.class})
+    public PluginRuntime.Result invokeTool(String ownerId, String slug, String name, Supplier<ToolRequest> body) {
+        String id = plugins.findOwnedIdBySlug(ownerId, slug).orElseThrow(PluginService::notFound);
+        UserPlugin plugin = lockOwned(ownerId, id);
+        if (!plugin.slug.equals(slug) || plugin.status != Status.ENABLED || plugin.pluginType != Type.FULLSTACK_SANDBOX) {
+            throw notFound();
+        }
+        Tool tool = manifest(plugin).tools(id).stream().filter(candidate -> candidate.name().equals(name)).findFirst()
+                .orElseThrow(() -> new ResourceNotFoundException("插件工具不存在"));
+        return invokeRoute(plugin, () -> {
+            ToolRequest request = body.get();
+            JsonNode arguments = request.arguments();
+            if (arguments != null && !arguments.isNull() && !arguments.isObject()) {
+                throw new IllegalArgumentException("插件工具 arguments 必须是对象");
+            }
+            boolean isGet = "GET".equals(tool.route().method());
+            return new InvokeRequest(tool.route().method(), tool.route().path(), isGet ? arguments : null,
+                    isGet ? null : arguments, request.spaceId());
+        });
+    }
+
+    private PluginRuntime.Result invokeRoute(UserPlugin plugin, Supplier<InvokeRequest> requestBody) {
         InvokeRequest request;
         try {
             request = requestBody.get();
@@ -214,7 +401,7 @@ public class PluginService {
         if (!manifest(plugin).declares(method, path)) {
             throw deniedInvocation(plugin, "插件路由未声明");
         }
-        var invocation = new PluginRuntime.Invocation(method, path, query, request.body(), ownerId, plugin.id, request.spaceId());
+        var invocation = new PluginRuntime.Invocation(method, path, query, request.body(), plugin.ownerId, plugin.id, request.spaceId());
         PluginRuntime.Result result;
         try {
             result = runtime.invoke(existingBundle(plugin), invocation);
@@ -233,6 +420,7 @@ public class PluginService {
 
     @Transactional
     public void uninstall(String ownerId, String id) {
+        lockBundle(ownerId, id);
         UserPlugin plugin = plugins.lockOwned(ownerId, id).orElse(null);
         if (plugin == null) {
             if (audits.existsByOwnerIdAndPluginIdAndActionAndStatus(ownerId, id, Action.UNINSTALL, AuditStatus.SUCCESS)
@@ -293,7 +481,21 @@ public class PluginService {
     }
 
     private UserPlugin lockOwned(String ownerId, String id) {
+        lockBundle(ownerId, id);
         return plugins.lockOwned(ownerId, id).orElseThrow(PluginService::notFound);
+    }
+
+    private void lockBundle(String ownerId, String id) {
+        // The database row lock ends at commit. Keep bundle readers out until file rollback or cleanup finishes.
+        int slot = Math.floorMod((ownerId + "/" + id).hashCode(), bundleLocks.size());
+        ReentrantLock lock = bundleLocks.get(slot);
+        lock.lock();
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                lock.unlock();
+            }
+        });
     }
 
     private static ResourceNotFoundException notFound() {

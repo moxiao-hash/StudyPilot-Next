@@ -89,6 +89,25 @@ class SubprocessPluginRuntimeTest {
     }
 
     @Test
+    void passesSmokeFlagAndDecodesOptionalRuntimeFields() throws IOException {
+        Files.writeString(cli, """
+                import json, sys
+                assert len(sys.argv) == 5 and sys.argv[4] == "--smoke"
+                print(json.dumps({
+                    "ok": False, "errors": ["fixture rejected"], "warnings": [], "manifest": None,
+                    "diagnostics": [{"code": "SMOKE", "file": "backend/handler.py",
+                                     "line": None, "message": "fixture rejected", "hint": "Check handler"}],
+                    "smoke": {"ran": True, "ok": False, "route": "/cards", "status": 500, "error": "fixture rejected"}
+                }))
+                sys.exit(1)
+                """);
+        var result = runtime(5).verify("plugin-1", bundle, true);
+        assertThat(result.diagnostics()).containsExactly(new PluginRuntime.Diagnostic(
+                "SMOKE", "backend/handler.py", null, "fixture rejected", "Check handler"));
+        assertThat(result.smoke()).isEqualTo(new PluginRuntime.Smoke(true, false, "/cards", 500, "fixture rejected"));
+    }
+
+    @Test
     void timesOutEvenWhenTheChildDoesNotReadStdin() throws IOException {
         Files.writeString(cli, "import time\nwhile True: time.sleep(30)\n");
         var requestWithLargeBody = new PluginRuntime.Invocation("POST", "/cards", mapper.createObjectNode(),

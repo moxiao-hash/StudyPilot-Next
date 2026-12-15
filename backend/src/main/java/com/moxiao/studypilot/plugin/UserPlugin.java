@@ -67,6 +67,13 @@ class UserPlugin {
                String bundlePath, String verificationLog, String lastError, Instant now) {
         this.id = id;
         this.ownerId = ownerId;
+        this.bundlePath = bundlePath;
+        this.createdAt = now;
+        replaceManifest(manifest, manifestJson, verificationLog, lastError, now);
+    }
+
+    void replaceManifest(PluginManifest manifest, String manifestJson, String verificationLog, String lastError,
+                         Instant now) {
         this.slug = manifest.slug();
         this.name = manifest.name();
         this.version = manifest.version();
@@ -76,10 +83,9 @@ class UserPlugin {
         this.externalUrl = manifest.externalUrl();
         this.status = lastError == null ? Status.PENDING_APPROVAL : Status.FAILED;
         this.manifestJson = manifestJson;
-        this.bundlePath = bundlePath;
+        this.approvedAt = null;
         this.verificationLog = verificationLog;
         this.lastError = lastError;
-        this.createdAt = now;
         this.updatedAt = now;
     }
 
