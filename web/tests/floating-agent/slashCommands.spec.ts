@@ -179,6 +179,37 @@ describe('slash command composer', () => {
     expect(fetchAgent.mock.calls.some(([url]) => url.endsWith('/steer'))).toBe(false)
   })
 
+  it('shows a system card when compact leaves the history unchanged', async () => {
+    const { wrapper, submit } = await openChat()
+    fetchAgent.mockImplementationOnce(responseFor).mockResolvedValueOnce(json({
+      ok: true,
+      command: 'compact',
+      resultKind: 'compaction',
+      compacted: false,
+      summary: '当前对话历史较短，暂无需压缩。',
+    }))
+
+    await submit('/compact')
+
+    expect(wrapper.get('[data-testid="agent-system-card"][data-command="compact"]').text())
+      .toContain('当前对话历史较短，暂无需压缩。')
+    expect(wrapper.find('[data-testid="slash-error"]').exists()).toBe(false)
+  })
+
+  it('shows the backend message when a slash command receives HTTP 502', async () => {
+    const { wrapper, submit } = await openChat()
+    fetchAgent.mockImplementationOnce(responseFor).mockResolvedValueOnce(new Response(JSON.stringify({
+      code: 'UPSTREAM_FAILED',
+      message: '上游模型调用失败',
+    }), { status: 502, statusText: 'Bad Gateway' }))
+
+    await submit('/compact')
+
+    const error = wrapper.get('[data-testid="slash-error"]').text()
+    expect(error).toContain('上游模型调用失败')
+    expect(error).not.toContain('Bad Gateway')
+  })
+
   it.each(['SSE', 'HTTP'])('shows one compact card when %s arrives first', async first => {
     const { wrapper, store, submit } = await openChat()
     const progress = () => store.applyEvent({

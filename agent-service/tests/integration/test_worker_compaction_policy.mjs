@@ -1,6 +1,33 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { registerCompactionBudgetPolicy } from '../../app/integration/worker_driver.mjs'
+import { isNonShrinkingCompactionError, registerCompactionBudgetPolicy } from '../../app/integration/worker_driver.mjs'
+
+const nonShrinkingMessage = 'summary is not smaller than the shadowed content (223 estimated framed tokens >= 9)'
+
+function manualCompactionError(code, cause) {
+  return Object.assign(new Error('Manual compaction failed', { cause }), { name: 'ManualCompactionError', code })
+}
+
+test('recognizes non-shrinking summaries in direct and nested causes', () => {
+  assert.equal(isNonShrinkingCompactionError(manualCompactionError('summary', new Error(nonShrinkingMessage))), true)
+
+  let cause = new Error(nonShrinkingMessage.toUpperCase())
+  for (let depth = 1; depth < 5; depth += 1) {
+    cause = new Error('Wrapped summary failure', { cause })
+  }
+  assert.equal(isNonShrinkingCompactionError(manualCompactionError('summary', cause)), true)
+  assert.equal(isNonShrinkingCompactionError(manualCompactionError('summary', new Error('Extra wrapper', { cause }))), false)
+})
+
+test('does not suppress upstream errors or other compaction failure codes', () => {
+  assert.equal(isNonShrinkingCompactionError(manualCompactionError('summary', new Error('HTTP 502 upstream timeout'))), false)
+
+  const cause = new Error(nonShrinkingMessage)
+  for (const code of ['busy', 'commit', 'changed', 'persistence', 'cancelled']) {
+    assert.equal(isNonShrinkingCompactionError(manualCompactionError(code, cause)), false, code)
+  }
+  assert.equal(isNonShrinkingCompactionError(new Error(nonShrinkingMessage, { cause })), false)
+})
 
 function createHarness({ payloadBytes, compactImpl, hasCompaction = true }) {
   let preStepHandler = null

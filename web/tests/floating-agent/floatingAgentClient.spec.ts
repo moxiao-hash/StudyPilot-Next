@@ -4,6 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   createSession,
+  executeCommand,
   sendPrompt,
   stopTurn,
   openEventStream,
@@ -65,6 +66,27 @@ describe('floatingAgentClient', () => {
     }, 409))
     await expect(sendPrompt(BASE, 'sess-abcdef123456', 'msg-abc12345', 'hi'))
       .rejects.toThrow(/CANCELLED|stopped/)
+  })
+
+  it.each([
+    [404, 'Not Found', 'UNKNOWN_COMMAND', '未知命令 /xxx，输入 /help 查看可用命令。'],
+    [502, 'Bad Gateway', 'UPSTREAM_FAILED', '上游模型调用失败'],
+  ])('executeCommand surfaces top-level errors on HTTP %i', async (status, statusText, code, message) => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ code, message }), { status, statusText }))
+
+    await expect(executeCommand(BASE, 'sess-abcdef123456', { command: 'xxx', args: '' }))
+      .rejects.toMatchObject({ message: `${code}: ${message}` })
+  })
+
+  it('executeCommand prefers nested errors when both error formats are present', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({
+      code: 'UPSTREAM_FAILED',
+      message: '上游模型调用失败',
+      error: { code: 'NESTED_ERROR', message: '嵌套错误消息' },
+    }, 502))
+
+    await expect(executeCommand(BASE, 'sess-abcdef123456', { command: 'compact', args: '' }))
+      .rejects.toMatchObject({ message: 'NESTED_ERROR: 嵌套错误消息' })
   })
 
   it('stopTurn POSTs stop with reason user', async () => {

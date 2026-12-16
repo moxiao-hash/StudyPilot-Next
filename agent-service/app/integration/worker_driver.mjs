@@ -213,6 +213,20 @@ function sessionBusy() {
   return Object.assign(new Error('当前对话正在工作，请稍后重试。'), { code: 'SESSION_BUSY' })
 }
 
+export function isNonShrinkingCompactionError(error) {
+  if (error?.name !== 'ManualCompactionError' || error.code !== 'summary') return false
+
+  let cause = error.cause
+  for (let depth = 0; depth < 5 && cause; depth += 1) {
+    if (typeof cause.message === 'string' &&
+        cause.message.toLowerCase().includes('summary is not smaller than the shadowed content')) {
+      return true
+    }
+    cause = cause.cause
+  }
+  return false
+}
+
 async function registerOfflineAuxiliary(ctx) {
   const { LlmAdapter } = await harnessModule('packages/llm/llm/lib/index.js')
   class OfflineAuxiliaryAdapter extends LlmAdapter {
@@ -318,6 +332,7 @@ async function runOp(ctx, control, config, compacting, signal, op, params) {
         }
       } catch (error) {
         if (error?.name === 'ManualCompactionError' && error.code === 'busy') throw sessionBusy()
+        if (isNonShrinkingCompactionError(error)) return { compacted: false }
         throw error
       } finally {
         compacting.delete(params.sessionId)

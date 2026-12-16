@@ -102,7 +102,9 @@ async function parseEnvelope(resp: Response): Promise<Record<string, unknown>> {
   }
   if (!resp.ok) {
     const err = (body.error ?? {}) as { code?: string; message?: string }
-    throw new Error(`${err.code ?? resp.status}: ${err.message ?? body.detail ?? resp.statusText}`)
+    const topCode = typeof body.code === 'string' && body.code.trim().length > 0 ? body.code : undefined
+    const topMessage = typeof body.message === 'string' && body.message.trim().length > 0 ? body.message : undefined
+    throw new Error(`${err.code ?? topCode ?? resp.status}: ${err.message ?? topMessage ?? body.detail ?? resp.statusText}`)
   }
   return body
 }
