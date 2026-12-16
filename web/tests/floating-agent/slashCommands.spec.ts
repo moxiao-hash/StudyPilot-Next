@@ -94,7 +94,7 @@ describe('slash command composer', () => {
     expect(filterSlashCommands(FALLBACK_SLASH_CATALOG, '错题').map(({ name }) => name)).toEqual(['review-wrong'])
   })
 
-  it('filters both groups, navigates with arrows and Tab, and ignores IME Enter', async () => {
+  it('navigates with arrows and Shift+Tab, completes with Tab, and ignores IME keys', async () => {
     const { wrapper, type, composer } = await openChat()
     await type('/')
     expect(wrapper.findAll('[data-testid="slash-group-label"]').map(node => node.text())).toEqual(['命令', '技能'])
@@ -105,19 +105,25 @@ describe('slash command composer', () => {
     expect(active()).toBe('resume')
     await composer.trigger('keydown', { key: 'ArrowUp' })
     expect(active()).toBe('btw')
-    await composer.trigger('keydown', { key: 'Tab' })
+    await composer.trigger('keydown', { key: 'ArrowDown' })
     expect(active()).toBe('resume')
     await composer.trigger('keydown', { key: 'Tab', shiftKey: true })
     expect(active()).toBe('btw')
     await type('/旁')
+    await composer.trigger('keydown', { key: 'Tab', isComposing: true })
+    expect((composer.element as HTMLTextAreaElement).value).toBe('/旁')
     await composer.trigger('keydown', { key: 'Enter', isComposing: true })
     expect((composer.element as HTMLTextAreaElement).value).toBe('/旁')
-    await composer.trigger('keydown', { key: 'Enter' })
+    await composer.trigger('keydown', { key: 'Tab' })
     expect((composer.element as HTMLTextAreaElement).value).toBe('/btw ')
     expect(wrapper.get('[data-testid="slash-arg-hint"]').text()).toContain('问题')
-    expect(commandRequests()).toEqual([])
     await composer.trigger('keydown', { key: 'Escape' })
     expect(wrapper.find('[data-testid="slash-arg-hint"]').exists()).toBe(false)
+    await type('/com')
+    await composer.trigger('keydown', { key: 'Tab' })
+    await flushPromises()
+    expect((composer.element as HTMLTextAreaElement).value).toBe('/compact ')
+    expect(commandRequests()).toEqual([])
   })
 
   it('uses the fallback directory when the service catalog is unavailable', async () => {

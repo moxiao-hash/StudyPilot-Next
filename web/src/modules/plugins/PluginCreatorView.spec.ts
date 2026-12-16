@@ -265,7 +265,7 @@ describe('PluginCreatorView', () => {
     expect(popover.findAll('[data-testid="slash-group-label"]').map(group => group.text())).toEqual(['命令', '技能'])
   })
 
-  it('filters by Chinese alias and selects by keyboard after IME composition', async () => {
+  it('filters by Chinese alias and completes with Tab after IME composition', async () => {
     const wrapper = await mountCreator()
     const composer = wrapper.get<HTMLTextAreaElement>('[data-testid="creator-composer"]')
     await composer.setValue('/')
@@ -278,7 +278,6 @@ describe('PluginCreatorView', () => {
     await composer.setValue('/错题')
     expect(wrapper.findAll('[data-testid="slash-item"]').map(item => item.text())).toEqual([expect.stringContaining('/review-wrong')])
     await composer.trigger('keydown', { key: 'Tab' })
-    await composer.trigger('keydown', { key: 'Enter' })
     expect(composer.element.value).toBe('/review-wrong ')
     expect(mockStore.executeSlashCommand).not.toHaveBeenCalled()
     expect(wrapper.get('[data-testid="slash-arg-hint"]').text()).toContain('[范围]')
