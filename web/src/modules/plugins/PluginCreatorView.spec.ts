@@ -143,6 +143,33 @@ describe('PluginCreatorView', () => {
     expect(wrapper.find('[data-testid="creator-starter-cards"]').exists()).toBe(true)
   })
 
+  it('shows the API Key hint and settings link in the welcome state', async () => {
+    const wrapper = await mountCreator()
+    mockStore.lastError = '官方 Key 未配置'
+    await flushPromises()
+
+    const errorLine = wrapper.get('[data-testid="creator-welcome-state"] [data-testid="creator-error-line"]')
+    expect(errorLine.isVisible()).toBe(true)
+    expect(errorLine.text()).toContain('当前模型尚未配置 API Key，请先到「设置 → AI 与连接」填写并保存。')
+    const settingsLink = errorLine.get('a')
+    expect(settingsLink.text()).toBe('去设置')
+    expect(settingsLink.attributes('href')).toBe('/settings?section=ai')
+  })
+
+  it('keeps the composer text when a send fails before starting', async () => {
+    mockStore.sendUserMessage.mockImplementationOnce(async () => {
+      mockStore.lastError = '官方 Key 未配置'
+    })
+    const wrapper = await mountCreator()
+    const composer = wrapper.get<HTMLTextAreaElement>('[data-testid="creator-composer"]')
+
+    await composer.setValue('帮我做一个番茄钟插件')
+    await wrapper.get('[data-testid="creator-composer-box"]').trigger('submit')
+    await flushPromises()
+
+    expect(composer.element.value).toBe('帮我做一个番茄钟插件')
+  })
+
   it.each([
     ['体验内置示例（单词闪卡）', 'vocab-flashcards'],
     ['体验内置示例（番茄钟）', 'pomodoro-timer'],
