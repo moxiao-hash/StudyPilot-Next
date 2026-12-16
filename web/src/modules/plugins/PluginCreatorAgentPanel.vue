@@ -195,6 +195,21 @@
           </div>
         </form>
 
+        <p v-if="store.lastError" class="chat-error-line" data-testid="creator-error-line">
+          {{ canRetry ? failureHint : '当前模型尚未配置 API Key，请先到「设置 → AI 与连接」填写并保存。' }}
+          <button
+            v-if="canRetry"
+            type="button"
+            class="btn-retry"
+            data-testid="creator-retry-btn"
+            :disabled="store.restarting"
+            @click="onRetry"
+          >
+            重试
+          </button>
+          <RouterLink v-else class="btn-retry" to="/settings?section=ai">去设置</RouterLink>
+        </p>
+
         <!-- Quick-prompt pills -->
         <div class="quick-pills" data-testid="creator-quick-pills">
           <button
@@ -652,7 +667,11 @@ async function onSubmit() {
   inputQuery.value = ''
   followLatest = true
   store.setPageContext(buildContext())
+  const prevLen = store.messages.length
   await store.sendUserMessage(text)
+  if (store.messages.length === prevLen && !store.working && store.lastError && !inputQuery.value) {
+    inputQuery.value = text
+  }
 }
 
 async function onSteer() {
