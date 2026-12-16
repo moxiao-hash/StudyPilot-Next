@@ -99,7 +99,7 @@ function selectActive(): boolean {
 }
 
 /**
- * 键盘处理：ArrowUp/ArrowDown/Tab 移动，Enter 选中，Escape 关闭。
+ * 键盘处理：ArrowUp/ArrowDown 移动，Shift+Tab 向上移动，Tab 补齐当前命令，Enter 选中，Escape 关闭。
  * IME 组合输入期间（isComposing / keyCode 229）一律放行，绝不误触发。
  * 返回 true 表示已处理（调用方应 preventDefault 并阻止提交）。
  */
@@ -111,7 +111,7 @@ function handleKeydown(event: KeyboardEvent): boolean {
     case 'arrowup':
       return move(-1)
     case 'tab':
-      return move(event.shiftKey ? -1 : 1)
+      return event.shiftKey ? move(-1) : selectActive()
     case 'enter': {
       if (props.items.length === 0 && !props.argHintInfo) {
         emit('dismiss')
