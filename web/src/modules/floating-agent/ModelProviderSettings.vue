@@ -268,7 +268,7 @@
               <label class="field">
                 <span class="field-label">最大输出 Token</span>
                 <input v-model.number="activeModelConfig.maxTokens" class="field-input"
-                  type="number" min="1" step="1" data-testid="max-tokens-select" required />
+                  type="number" min="1" max="65536" step="1" data-testid="max-tokens-select" required />
               </label>
             </div>
           </div>
@@ -417,7 +417,7 @@ function addModelById(id: string) {
       id: clean,
       reasoningEffort: 'off',
       contextWindow: 128000,
-      maxTokens: 4096,
+      maxTokens: 16384,
     })
   }
   form.activeModel = clean

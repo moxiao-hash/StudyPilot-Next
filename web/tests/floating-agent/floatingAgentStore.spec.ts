@@ -206,6 +206,45 @@ describe('floatingAgentStore (M1 offline)', () => {
     expect(store.messages).toHaveLength(0)
   })
 
+  it('shows a truncation notice when the turn reaches MAX_TOKENS without streamed text', () => {
+    const store = useFloatingAgentStore()
+    store.applyEvent({ eventId: 'evt-limit-start', sequence: 1, type: 'TURN_STARTED', turnId: 'turn-limit' })
+    store.applyEvent({
+      eventId: 'evt-limit-finished',
+      sequence: 2,
+      type: 'TURN_FINISHED',
+      turnId: 'turn-limit',
+      payload: { endReason: 'MAX_TOKENS' },
+    })
+
+    expect(store.endReason).toBe('MAX_TOKENS')
+    expect(store.lastError).toContain('内容已截断')
+    expect(store.messages).toHaveLength(0)
+  })
+
+  it('keeps the partial assistant reply and shows a truncation notice at MAX_TOKENS', () => {
+    const store = useFloatingAgentStore()
+    const partialReply = '这是已输出的部分回复'
+    store.applyEvent({ eventId: 'evt-limit-start', sequence: 1, type: 'TURN_STARTED', turnId: 'turn-limit' })
+    store.applyEvent({
+      eventId: 'evt-limit-delta',
+      sequence: 2,
+      type: 'ASSISTANT_DELTA',
+      turnId: 'turn-limit',
+      payload: { content: partialReply },
+    })
+    store.applyEvent({
+      eventId: 'evt-limit-finished',
+      sequence: 3,
+      type: 'TURN_FINISHED',
+      turnId: 'turn-limit',
+      payload: { endReason: 'MAX_TOKENS' },
+    })
+
+    expect(store.messages).toEqual([{ role: 'assistant', content: partialReply }])
+    expect(store.lastError).toContain('内容已截断')
+  })
+
   it('never exposes raw upstream stack details in failed-turn feedback', () => {
     const store = useFloatingAgentStore()
     store.applyEvent({

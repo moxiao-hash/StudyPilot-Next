@@ -476,7 +476,10 @@ export const useFloatingAgentStore = defineStore('floatingAgent', () => {
         if (hasText) {
           messages.value.push({ role: 'assistant', content: activeTurn.value!.textContent })
           activeTurn.value = null
-        } else if (reason === 'FAILED') {
+        }
+        if (reason === 'MAX_TOKENS') {
+          lastError.value = '单次生成达到最大输出 Token 上限（内容已截断）；请在「设置 → AI 模型」调高最大输出 Token（建议 ≥ 16384）后新建会话重试，或回复“继续”。'
+        } else if (!hasText && reason === 'FAILED') {
           // 官方轮次失败且无任何助手回复：固定公共可读提示，不展示 payload.message（可能含底层堆栈/路径），不回退 Mock
           lastError.value = '模型回复失败，未收到有效响应；请检查网络或重试'
         }

@@ -88,6 +88,21 @@ describe('ModelProviderSettings', () => {
     expect(recycleModelWorkers).toHaveBeenCalledWith('fixture', true)
   })
 
+  it('defaults a model added through the settings form to 16384 output tokens', async () => {
+    vi.spyOn(http, 'get').mockResolvedValue({ data: personal })
+    const wrapper = render()
+    await flushPromises()
+
+    await wrapper.get('[data-testid="add-model-input"]').setValue('model-b')
+    await wrapper.get('[data-testid="add-model-btn"]').trigger('click')
+
+    const maxTokens = wrapper.get<HTMLInputElement>('[data-testid="max-tokens-select"]').element
+    expect(maxTokens.valueAsNumber).toBe(16384)
+    expect(maxTokens.max).toBe('65536')
+    expect(maxTokens.checkValidity()).toBe(true)
+    wrapper.unmount()
+  })
+
   it('fills in the canonical provider URL returned by model discovery', async () => {
     const baseUrl = 'https://provider.example.invalid'
     const canonicalUrl = `${baseUrl}/v1`
