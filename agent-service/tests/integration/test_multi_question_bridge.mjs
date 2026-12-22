@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { registerMultiQuestionBridge } from '../../app/integration/worker_driver.mjs'
+import {
+  enrichQuestionEvent,
+  installQuestionCustomInputSupport,
+  registerMultiQuestionBridge,
+} from '../../app/integration/worker_driver.mjs'
 
 function registerBridge(userQuestions) {
   let handler
@@ -110,3 +114,93 @@ for (const code of ['ASK_FAILED', 'ASK_ABORTED']) {
     assert.deepEqual(asked, ['first', 'second'])
   })
 }
+
+const opaqueQuestionId = /^[A-Za-z0-9][A-Za-z0-9_.:-]{7,127}$/
+
+for (const fails of [false, true]) {
+  test(`enriches a single option question and clears stored options after ${fails ? 'failure' : 'success'}`, async () => {
+    const store = new Map()
+    const question = { ...questions[0], id: 'q1' }
+    const request = { agent, questions: [question] }
+    const error = new Error('ask failed')
+    const userQuestions = {
+      async ask(forwarded) {
+        assert.equal(this, userQuestions)
+        const [q] = forwarded.questions
+        assert.match(q.id, opaqueQuestionId)
+        assert.deepEqual(forwarded, { agent, questions: [{ ...question, id: q.id, options: undefined }] })
+        assert.equal(store.get(q.id), options)
+
+        const eventQuestion = Object.freeze({ questionId: q.id, text: q.question, options: [] })
+        const event = Object.freeze({
+          type: 'INTERACTION_REQUIRED',
+          payload: Object.freeze({ interactionId: 'interaction-1', question: eventQuestion }),
+        })
+        const enriched = enrichQuestionEvent(event, store)
+        assert.notEqual(enriched, event)
+        assert.deepEqual(enriched, {
+          ...event,
+          payload: { ...event.payload, question: { ...eventQuestion, options } },
+        })
+        assert.deepEqual(event.payload.question.options, [])
+        assert.equal(enrichQuestionEvent(event, new Map()), event)
+
+        if (fails) throw error
+        return { answers: [{ id: q.id, labels: ['自定义回答'] }] }
+      },
+    }
+    const ctx = { get: () => userQuestions }
+    installQuestionCustomInputSupport(ctx, store)
+    const wrappedAsk = userQuestions.ask
+    installQuestionCustomInputSupport(ctx, store)
+    assert.equal(userQuestions.ask, wrappedAsk)
+
+    if (fails) {
+      await assert.rejects(userQuestions.ask(request), actual => actual === error)
+    } else {
+      assert.deepEqual(await userQuestions.ask(request), { answers: [{ id: 'q1', labels: ['自定义回答'] }] })
+    }
+    assert.equal(store.size, 0)
+    assert.equal(question.options, options)
+  })
+}
+
+test('passes through questions with an intent', async () => {
+  const store = new Map()
+  const request = { agent, questions: [{ ...questions[0], intent: 'confirm' }] }
+  const result = { answers: [] }
+  const userQuestions = {
+    async ask(forwarded) {
+      assert.equal(forwarded, request)
+      assert.equal(forwarded.questions[0].options, options)
+      assert.equal(store.size, 0)
+      return result
+    },
+  }
+  installQuestionCustomInputSupport({ get: () => userQuestions }, store)
+  assert.equal(await userQuestions.ask(request), result)
+})
+
+test('allows custom input for each option question in the multi-question bridge', async () => {
+  const store = new Map()
+  const optionQuestions = questions.slice(0, 2)
+  const ids = []
+  const userQuestions = {
+    async ask({ questions: [question] }) {
+      assert.match(question.id, opaqueQuestionId)
+      assert.equal(question.options, undefined)
+      assert.equal(store.get(question.id), options)
+      assert.equal(store.size, 1)
+      ids.push(question.id)
+      return { answers: [{ id: question.id, labels: ['自定义回答'] }] }
+    },
+  }
+  const handler = registerBridge(userQuestions)
+  installQuestionCustomInputSupport({ get: () => userQuestions }, store)
+
+  assert.deepEqual(await handler({ agent, questions: optionQuestions }, () => assert.fail('unexpected next')), {
+    answers: optionQuestions.map(({ id }) => ({ id, labels: ['自定义回答'] })),
+  })
+  assert.equal(new Set(ids).size, optionQuestions.length)
+  assert.equal(store.size, 0)
+})

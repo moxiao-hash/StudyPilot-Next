@@ -27,6 +27,8 @@ import { acceptBudgetResponse, withBtwHeaders } from './official_transport.mjs'
 import { pluginTools } from './plugin_tools.mjs'
 
 const DRIVER_NAME = 'studypilot-m1z1-worker-driver'
+const OPAQUE_QUESTION_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{7,127}$/
+const CUSTOM_INPUT_WRAPPED = Symbol('studypilot.questionCustomInput')
 const M5_PROMPT = readFileSync(new URL('./m5_system_prompt.txt', import.meta.url), 'utf8').trim()
 const CREATOR_PROMPT = readFileSync(new URL('./plugin_creator_skill.md', import.meta.url), 'utf8').trim()
 const LEGACY_PROMPT_SECTIONS = new Set([
@@ -114,6 +116,52 @@ export function registerRuntimeContext(ctx, config) {
     name: 'studypilot:runtime-source', order: 1100, interpolate: false,
     text: `可信运行配置：transport=${transport}，provider=${provider}，model=${model}。${detail}${bizDetail}`,
   })
+}
+
+export function enrichQuestionEvent(event, questionOptionsStore) {
+  if (event?.type !== 'INTERACTION_REQUIRED') return event
+  const question = event.payload?.question
+  const questionId = question?.questionId
+  if (typeof questionId !== 'string' || !questionOptionsStore.has(questionId)) return event
+
+  return {
+    ...event,
+    payload: {
+      ...event.payload,
+      question: { ...question, options: questionOptionsStore.get(questionId) },
+    },
+  }
+}
+
+export function installQuestionCustomInputSupport(ctx, questionOptionsStore) {
+  const userQuestions = ctx.get('userQuestions')
+  if (!userQuestions || typeof userQuestions.ask !== 'function' || userQuestions[CUSTOM_INPUT_WRAPPED]) return
+
+  const origAsk = userQuestions.ask.bind(userQuestions)
+  userQuestions[CUSTOM_INPUT_WRAPPED] = true
+  userQuestions.ask = async (request) => {
+    if (!Array.isArray(request?.questions) || request.questions.length !== 1) return origAsk(request)
+    const q = request.questions[0]
+    if (!Array.isArray(q?.options) || !q.options.length || q.intent !== undefined) return origAsk(request)
+
+    const originalId = q.id
+    const opaqueId = typeof originalId === 'string' && OPAQUE_QUESTION_ID.test(originalId)
+      ? originalId
+      : 'q-sp-' + randomUUID().replace(/-/g, '').slice(0, 12)
+    questionOptionsStore.set(opaqueId, q.options)
+    try {
+      const res = await origAsk({ ...request, questions: [{ ...q, id: opaqueId, options: undefined }] })
+      if (originalId !== opaqueId && Array.isArray(res?.answers)) {
+        return {
+          ...res,
+          answers: res.answers.map(a => a.id === opaqueId ? { ...a, id: originalId } : a),
+        }
+      }
+      return res
+    } finally {
+      questionOptionsStore.delete(opaqueId)
+    }
+  }
 }
 
 export function registerMultiQuestionBridge(ctx) {
@@ -905,12 +953,14 @@ async function main(ctx, config = {}) {
     })
   }
 
+  const questionOptionsStore = new Map()
+  installQuestionCustomInputSupport(ctx, questionOptionsStore)
   const listening = new Set()
   const ensureListen = (sessionId) => {
     if (listening.has(sessionId)) return
     listening.add(sessionId)
     control.listen(sessionId, (event) => {
-      emit({ type: 'event', sessionId, event })
+      emit({ type: 'event', sessionId, event: enrichQuestionEvent(event, questionOptionsStore) })
     })
   }
 
@@ -953,7 +1003,11 @@ async function main(ctx, config = {}) {
         if (req.op === 'create' || req.op === 'resume') {
           try {
             for (const event of control.eventsSince(req.params.sessionId, 0)) {
-              emit({ type: 'event', sessionId: req.params.sessionId, event })
+              emit({
+                type: 'event',
+                sessionId: req.params.sessionId,
+                event: enrichQuestionEvent(event, questionOptionsStore),
+              })
             }
           } catch (backlogError) {
             emit({ type: 'log', level: 'warn', message: `backlog replay failed: ${String(backlogError)}` })

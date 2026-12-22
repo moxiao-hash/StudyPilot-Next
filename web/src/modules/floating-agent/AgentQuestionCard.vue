@@ -11,11 +11,21 @@
         <span v-if="opt.description" class="opt-desc">{{ opt.description }}</span>
       </button>
     </div>
+    <div v-if="question.options.length" class="question-custom-row">
+      <input v-model="customText" type="text" class="question-custom-input" data-testid="agent-question-custom-input"
+        aria-label="自定义回答"
+        :placeholder="multiple ? '或补充自定义文字（可与上方选项同时提交）' : '或输入自定义回答，按 Enter 提交'"
+        :disabled="submitting" maxlength="2000" @keydown.enter="onCustomEnter" />
+      <button v-if="!multiple" type="button" class="question-custom-submit" data-testid="agent-question-custom-submit"
+        :disabled="submitting || !customText.trim()" @click="submitCustom">
+        {{ submitting ? '提交中…' : '提交' }}
+      </button>
+    </div>
     <textarea v-else v-model="freeText" data-testid="agent-question-answer" :aria-label="question.text"
       :disabled="submitting" maxlength="8000" />
     <div v-if="multiple || !question.options.length" class="question-actions">
       <button type="button" class="question-submit-btn" data-testid="agent-question-submit"
-        :disabled="submitting || (question.options.length ? !selected.length : !freeText.trim())" @click="submit">
+        :disabled="submitting || (question.options.length ? (!selected.length && !customText.trim()) : !freeText.trim())" @click="submit">
         {{ submitting ? '提交中…' : '确认回答' }}
       </button>
     </div>
@@ -37,8 +47,13 @@ const props = defineProps<{ question: PendingQuestionView; submitting?: boolean 
 const emit = defineEmits<{ (e: 'respond', answer: string | string[]): void }>()
 const selected = ref<string[]>([])
 const freeText = ref('')
+const customText = ref('')
 const multiple = computed(() => props.question.selectionMode === 'multiple')
-watch(() => props.question.interactionId, () => { selected.value = []; freeText.value = '' })
+watch(() => props.question.interactionId, () => {
+  selected.value = []
+  freeText.value = ''
+  customText.value = ''
+})
 function choose(label: string) {
   if (props.submitting) return
   if (!multiple.value) {
@@ -50,8 +65,25 @@ function choose(label: string) {
 }
 function submit() {
   if (props.submitting) return
-  if (!props.question.options.length && freeText.value.trim()) emit('respond', freeText.value.trim())
-  else if (selected.value.length) emit('respond', [...selected.value])
+  if (!props.question.options.length) {
+    const answer = freeText.value.trim()
+    if (answer) emit('respond', answer)
+    return
+  }
+  const answers = [...selected.value]
+  const customAnswer = customText.value.trim()
+  if (customAnswer && !answers.includes(customAnswer)) answers.push(customAnswer)
+  if (answers.length) emit('respond', answers)
+}
+function submitCustom() {
+  const answer = customText.value.trim()
+  if (!props.submitting && answer) emit('respond', answer)
+}
+function onCustomEnter(event: KeyboardEvent) {
+  if (event.isComposing) return
+  event.preventDefault()
+  if (multiple.value) submit()
+  else submitCustom()
 }
 </script>
 
@@ -98,11 +130,30 @@ function submit() {
   font-size: 11px;
   color: #475569;
 }
+.question-custom-row {
+  display: flex;
+  gap: 6px;
+}
+.question-custom-input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid #c7d2fe;
+  border-radius: 8px;
+  background: #fff;
+  color: #1e1b4b;
+  font-size: 12px;
+}
+.question-custom-input:focus-visible {
+  outline: 2px solid #4f46e5;
+  outline-offset: 1px;
+}
 .question-actions {
   display: flex;
   justify-content: flex-end;
 }
-.question-submit-btn {
+.question-submit-btn,
+.question-custom-submit {
   background: #4f46e5;
   color: #fff;
   border: none;
@@ -112,7 +163,8 @@ function submit() {
   font-weight: 600;
   cursor: pointer;
 }
-.question-submit-btn:disabled {
+.question-submit-btn:disabled,
+.question-custom-submit:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
