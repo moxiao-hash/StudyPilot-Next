@@ -116,6 +116,34 @@ export function registerRuntimeContext(ctx, config) {
   })
 }
 
+export function registerMultiQuestionBridge(ctx) {
+  ctx.on('user-questions/request', async (request, next) => {
+    if (!request?.agent || !Array.isArray(request.questions) || request.questions.length <= 1) {
+      return next()
+    }
+    const userQuestions = ctx.get('userQuestions')
+    if (!userQuestions || typeof userQuestions.ask !== 'function') return next()
+
+    const answers = []
+    const total = request.questions.length
+    for (let i = 0; i < total; i += 1) {
+      const q = request.questions[i]
+      const rawText = typeof q?.question === 'string' ? q.question.trim() : ''
+      const header = typeof q?.header === 'string' ? q.header.trim() : ''
+      const prefix = /^[（(]\d+\/\d+[）)]/.test(rawText) ? '' : `（${i + 1}/${total}）`
+      const questionText = header && !rawText.startsWith(header) ? `${header}：${rawText}` : rawText
+      const displayQuestion = prefix + questionText
+      const sub = await userQuestions.ask({
+        questions: [{ ...q, question: displayQuestion }],
+        agent: request.agent,
+        ...(request.signal !== undefined ? { signal: request.signal } : {}),
+      })
+      answers.push(...sub.answers)
+    }
+    return { answers }
+  })
+}
+
 function emit(obj) {
   process.stdout.write(`${JSON.stringify(obj)}\n`)
 }
@@ -972,6 +1000,7 @@ async function main(ctx, config = {}) {
 
 export function apply(ctx, config) {
   registerRuntimeContext(ctx, config)
+  registerMultiQuestionBridge(ctx)
   if (config.transport === 'official' || config.transport === 'fake-wire') {
     registerCompactionBudgetPolicy(ctx, config)
   }
